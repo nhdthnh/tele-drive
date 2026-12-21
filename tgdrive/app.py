@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import mimetypes
+import re
 import secrets
 import shutil
 import time
@@ -10,9 +12,10 @@ from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import quote
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.background import BackgroundTask
@@ -28,6 +31,49 @@ log = logging.getLogger(__name__)
 STATIC_DIR = Path(__file__).parent / "static"
 DOWNLOAD_TTL = 3600
 ALLOWED_HOSTS = ["127.0.0.1", "localhost"]
+
+# Kiểu MIME cho xem trước. Chrome phát được nhiều file .mkv (H.264/VP9) nếu khai báo là webm.
+_MIME_OVERRIDES = {
+    ".mkv": "video/webm", ".webm": "video/webm", ".mp4": "video/mp4", ".m4v": "video/mp4",
+    ".mov": "video/mp4", ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".flac": "audio/flac",
+    ".ogg": "audio/ogg", ".opus": "audio/ogg", ".wav": "audio/wav", ".pdf": "application/pdf",
+    ".webp": "image/webp", ".heic": "image/heic",
+}
+TEXT_EXTS = {".txt", ".md", ".log", ".csv", ".json", ".xml", ".yml", ".yaml", ".ini", ".cfg", ".py",
+             ".js", ".ts", ".html", ".css", ".sql", ".sh", ".bat", ".ps1", ".java", ".c", ".cpp", ".h",
+             ".cs", ".go", ".rs", ".php", ".rb", ".srt", ".vtt"}
+
+
+def preview_mime(name: str) -> str:
+    ext = Path(name).suffix.lower()
+    if ext in _MIME_OVERRIDES:
+        return _MIME_OVERRIDES[ext]
+    if ext in TEXT_EXTS:
+        return "text/plain; charset=utf-8"
+    return mimetypes.guess_type(name)[0] or "application/octet-stream"
+
+
+def inline_disposition(name: str) -> str:
+    return f"inline; filename*=utf-8''{quote(name)}"
+
+
+def parse_range(header: str | None, size: int) -> tuple[int, int] | None:
+    """Trả (start, end) gồm cả end; None nếu không có Range. ValueError nếu không hợp lệ."""
+    if not header:
+        return None
+    m = re.fullmatch(r"bytes=(\d*)-(\d*)", header.strip())
+    if not m or (not m.group(1) and not m.group(2)):
+        raise ValueError("Range không hợp lệ")
+    if not m.group(1):  # bytes=-N: N byte cuối
+        n = int(m.group(2))
+        start, end = max(0, size - n), size - 1
+    else:
+        start = int(m.group(1))
+        end = int(m.group(2)) if m.group(2) else size - 1
+    end = min(end, size - 1)
+    if start > end or start >= size:
+        raise ValueError("Range nằm ngoài file")
+    return start, end
 
 
 def _default_session_factory(api_id: int, api_hash: str, session_path: Path) -> Any:
@@ -58,7 +104,7 @@ class Runtime:
     catalog: Catalog | None = None
     service: DriveService | None = None
     jobs: JobManager = field(default_factory=JobManager)
-    downloads: dict[str, tuple[Path, str, float]] = field(default_factory=dict)
+    downloads: dict[str, tuple[Path, str, float, bool]] = field(default_factory=dict)  # path, tên, hạn, dùng lại được
     backup_event: asyncio.Event | None = None
     backup_task: asyncio.Task | None = None
     sync_task: asyncio.Task | None = None
@@ -157,7 +203,7 @@ class Runtime:
 
     def purge_downloads(self) -> None:
         now = time.time()
-        for token, (path, _, exp) in list(self.downloads.items()):
+        for token, (path, _, exp, _r) in list(self.downloads.items()):
             if exp < now:
                 path.unlink(missing_ok=True)
                 del self.downloads[token]
@@ -200,6 +246,7 @@ class FilePatch(BaseModel):
 
 class PrepareIn(BaseModel):
     password: str | None = None
+    inline: bool = False  # true = để xem trước: link dùng lại được (cho video tua) đến khi đóng
 
 
 def create_app(data_dir: Path | None = None, env_file: Path | None = None,
@@ -415,20 +462,63 @@ def create_app(data_dir: Path | None = None, env_file: Path | None = None,
             token = secrets.token_hex(16)
             dest = rt.tmp_dir / f"dl_{token}"
             await svc.download(file_id, dest, body.password, progress)
-            rt.downloads[token] = (dest, entry.name, time.time() + DOWNLOAD_TTL)
+            rt.downloads[token] = (dest, entry.name, time.time() + DOWNLOAD_TTL, body.inline)
             job.token = token
 
         job = rt.jobs.start("download", entry.name, entry.size, work, _describe_error)
         return {"job_id": job.id}
 
     @app.get("/api/downloads/{token}")
-    async def get_download(token: str):
-        item = rt.downloads.pop(token, None)
+    async def get_download(token: str, inline: int = 0):
+        item = rt.downloads.get(token)
         if not item or not item[0].exists():
+            rt.downloads.pop(token, None)
             raise HTTPException(404, "Link tải đã hết hạn")
-        path, name, _ = item
+        path, name, _, reusable = item
+        if inline and reusable:
+            # FileResponse tự xử lý Range nên video tua được
+            return FileResponse(path, media_type=preview_mime(name),
+                                headers={"Content-Disposition": inline_disposition(name)})
+        rt.downloads.pop(token, None)
         return FileResponse(path, filename=name, media_type="application/octet-stream",
                             background=BackgroundTask(path.unlink, missing_ok=True))
+
+    @app.delete("/api/downloads/{token}")
+    async def drop_download(token: str):
+        item = rt.downloads.pop(token, None)
+        if item:
+            item[0].unlink(missing_ok=True)
+        return {"ok": True}
+
+    # ---- xem trước ---------------------------------------------------------
+    @app.get("/api/files/{file_id}/thumb")
+    async def thumb(file_id: int):
+        svc = await rt.ensure_ready()
+        data = await svc.thumbnail(file_id)
+        if not data:
+            raise HTTPException(404, "Không có ảnh thu nhỏ")
+        return Response(data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+    @app.get("/api/files/{file_id}/stream")
+    async def stream(file_id: int, request: Request):
+        svc = await rt.ensure_ready()
+        entry = svc.catalog.get_file(file_id)
+        if entry.status != "ready":
+            raise NotFound(file_id)
+        if entry.encrypted:
+            raise HTTPException(400, "File mã hoá cần mật khẩu để xem")
+        headers = {"Accept-Ranges": "bytes", "Content-Disposition": inline_disposition(entry.name)}
+        try:
+            rng = parse_range(request.headers.get("range"), entry.size)
+        except ValueError:
+            return Response(status_code=416, headers={"Content-Range": f"bytes */{entry.size}"})
+        start, end = rng or (0, entry.size - 1)
+        headers["Content-Length"] = str(max(0, end - start + 1))
+        if rng:
+            headers["Content-Range"] = f"bytes {start}-{end}/{entry.size}"
+        body = svc.read_range(file_id, start, end) if entry.size else iter(())
+        return StreamingResponse(body, status_code=206 if rng else 200,
+                                 media_type=preview_mime(entry.name), headers=headers)
 
     if STATIC_DIR.exists():
         app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")

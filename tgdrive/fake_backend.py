@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
+from typing import AsyncIterator, Callable
 
 from .backend import Progress, RemoteFile
 
@@ -14,6 +14,7 @@ class FakeMessage:
     filename: str | None
     caption: str
     ext: str = ""
+    thumb: bytes | None = None
 
 
 class FakeBackend:
@@ -25,6 +26,7 @@ class FakeBackend:
         self.after_upload: Callable[[], None] | None = None
         self.uploads = 0
         self.downloads = 0
+        self.range_reads = 0
 
     async def upload_part(self, path: Path, offset: int, length: int, filename: str,
                           caption: str = "", progress: Progress | None = None) -> int:
@@ -64,11 +66,21 @@ class FakeBackend:
     async def find_by_caption_prefix(self, prefix: str) -> list[int]:
         return [i for i, m in self.messages.items() if m.caption.startswith(prefix)]
 
-    def add_external(self, data: bytes, filename: str | None, ext: str = "", caption: str = "") -> int:
+    async def read_range(self, message_id: int, offset: int, length: int) -> AsyncIterator[bytes]:
+        self.range_reads += 1
+        data = self.messages[message_id].data[offset:offset + length]
+        for i in range(0, len(data), 7):  # trả từng mẩu nhỏ như mạng thật
+            yield data[i:i + 7]
+
+    async def get_thumb(self, message_id: int) -> bytes | None:
+        return self.messages[message_id].thumb
+
+    def add_external(self, data: bytes, filename: str | None, ext: str = "", caption: str = "",
+                     thumb: bytes | None = None) -> int:
         """Giả lập người dùng gửi file thẳng vào kênh bằng ứng dụng Telegram."""
         mid = self._next
         self._next += 1
-        self.messages[mid] = FakeMessage(data, filename, caption, ext)
+        self.messages[mid] = FakeMessage(data, filename, caption, ext, thumb)
         return mid
 
     async def list_files(self, min_id: int) -> list[RemoteFile]:

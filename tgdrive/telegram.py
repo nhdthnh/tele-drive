@@ -6,10 +6,10 @@ import io
 import logging
 import time
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Literal, TypeVar
+from typing import Any, AsyncIterator, Awaitable, Callable, Literal, TypeVar
 
 from telethon import TelegramClient
-from telethon.errors import FloodWaitError, SessionPasswordNeededError
+from telethon.errors import FileReferenceExpiredError, FloodWaitError, SessionPasswordNeededError
 from telethon.tl.functions.channels import CreateChannelRequest
 from telethon.tl.types import DocumentAttributeFilename, PeerChannel
 
@@ -83,6 +83,17 @@ class TelethonBackend:
         self.client = client
         self.channel = channel
         self.channel_id: int = channel.id
+        self._msg_cache: dict[int, Any] = {}
+
+    async def _message(self, message_id: int, refresh: bool = False) -> Any:
+        if refresh or message_id not in self._msg_cache:
+            msg = await retry(lambda: self.client.get_messages(self.channel, ids=message_id))
+            if msg is None or msg.file is None:
+                raise FileNotFoundError(f"Tin nhắn {message_id} không còn trên Telegram")
+            if len(self._msg_cache) > 500:
+                self._msg_cache.clear()
+            self._msg_cache[message_id] = msg
+        return self._msg_cache[message_id]
 
     async def upload_part(self, path: Path, offset: int, length: int, filename: str,
                           caption: str = "", progress: Progress | None = None) -> int:
@@ -122,6 +133,42 @@ class TelethonBackend:
                     break
             return bytes(buf[:n])
         return await retry(op)
+
+    async def read_range(self, message_id: int, offset: int, length: int) -> AsyncIterator[bytes]:
+        # Telegram yêu cầu offset chia hết cho kích thước mỗi lần đọc: căn xuống rồi bỏ phần thừa.
+        req = 512 * 1024
+        aligned = offset - offset % req
+        skip, remaining = offset - aligned, length
+        for attempt in range(2):
+            msg = await self._message(message_id, refresh=attempt > 0)
+            media = msg.document or msg.photo
+            try:
+                async for chunk in self.client.iter_download(media, offset=aligned, request_size=req,
+                                                             file_size=msg.file.size):
+                    if skip:
+                        chunk, skip = chunk[skip:], 0
+                    if len(chunk) >= remaining:
+                        yield bytes(chunk[:remaining])
+                        return
+                    yield bytes(chunk)
+                    remaining -= len(chunk)
+                    aligned += req
+                return
+            except FileReferenceExpiredError:
+                if attempt:
+                    raise
+                skip = offset - aligned if remaining == length else 0
+
+    async def get_thumb(self, message_id: int) -> bytes | None:
+        msg = await self._message(message_id)
+        if msg.photo is None and not getattr(msg.document, "thumbs", None):
+            return None
+        try:
+            data = await retry(lambda: self.client.download_media(msg, bytes, thumb=-1))
+        except Exception:  # noqa: BLE001
+            log.debug("Không lấy được ảnh thu nhỏ cho %s", message_id, exc_info=True)
+            return None
+        return data or None
 
     async def find_by_caption_prefix(self, prefix: str) -> list[int]:
         async def op() -> list[int]:

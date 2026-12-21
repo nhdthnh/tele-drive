@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import logging
 import os
 import uuid
-from pathlib import Path
+from pathlib import Path, PurePath
+from typing import AsyncIterator
 
 from . import chunking
 from .backend import Progress, StorageBackend
@@ -18,6 +20,27 @@ CATALOG_CAPTION = "#tgdrive-catalog"
 FILE_CAPTION = "#tgdrive-file"
 OWN_CAPTION_PREFIX = "#tgdrive-"
 IMPORT_FOLDER = "Từ Telegram"
+
+
+THUMB_MAX = 320
+THUMB_SOURCE_LIMIT = 40 * 1024 * 1024  # không tải ảnh lớn hơn để làm ảnh thu nhỏ
+IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".tif", ".tiff"}
+
+
+def make_thumbnail(raw: bytes) -> bytes | None:
+    """Thu nhỏ ảnh về tối đa THUMB_MAX px, trả JPEG; None nếu không đọc được ảnh."""
+    from PIL import Image, ImageOps
+    try:
+        with Image.open(io.BytesIO(raw)) as img:
+            img = ImageOps.exif_transpose(img)
+            img.thumbnail((THUMB_MAX, THUMB_MAX))
+            if img.mode not in ("RGB", "L"):
+                img = img.convert("RGB")
+            out = io.BytesIO()
+            img.save(out, "JPEG", quality=82)
+            return out.getvalue()
+    except Exception:  # noqa: BLE001
+        return None
 
 
 class UploadCancelled(Exception):
@@ -34,6 +57,8 @@ class DriveService:
         self.backend = backend
         self.tmp_dir = Path(tmp_dir)
         self.tmp_dir.mkdir(parents=True, exist_ok=True)
+        self.thumb_dir = self.tmp_dir.parent / "thumbs"
+        self.thumb_dir.mkdir(parents=True, exist_ok=True)
 
     def _tmp(self) -> Path:
         return self.tmp_dir / uuid.uuid4().hex
@@ -147,9 +172,62 @@ class DriveService:
     # ---- delete --------------------------------------------------------
     async def delete_file(self, file_id: int) -> None:
         await self.backend.delete_messages(self.catalog.delete_file(file_id))
+        self._drop_thumb(file_id)
 
     async def delete_folder(self, folder_id: int) -> None:
+        file_ids = self.catalog.file_ids_in_tree(folder_id)
         await self.backend.delete_messages(self.catalog.delete_folder(folder_id))
+        for fid in file_ids:
+            self._drop_thumb(fid)
+
+    # ---- xem trước ----------------------------------------------------
+    async def read_range(self, file_id: int, start: int, end: int) -> AsyncIterator[bytes]:
+        """Đọc byte [start, end] (gồm cả end) của file chưa mã hoá, trải qua nhiều phần."""
+        entry = self.catalog.get_file(file_id)
+        if entry.encrypted:
+            raise ValueError("File mã hoá không đọc theo đoạn được")
+        end = min(end, entry.size - 1)
+        pos = 0
+        for p in self.catalog.get_parts(file_id):
+            p_end = pos + p.size - 1
+            if start > end:
+                break
+            if p_end >= start and pos <= end:
+                s = max(start, pos) - pos
+                e = min(end, p_end) - pos
+                async for chunk in self.backend.read_range(p.message_id, s, e - s + 1):
+                    yield chunk
+            pos += p.size
+
+    def _thumb_paths(self, file_id: int) -> tuple[Path, Path]:
+        return self.thumb_dir / f"{file_id}.jpg", self.thumb_dir / f"{file_id}.none"
+
+    def _drop_thumb(self, file_id: int) -> None:
+        for p in self._thumb_paths(file_id):
+            p.unlink(missing_ok=True)
+
+    async def thumbnail(self, file_id: int) -> bytes | None:
+        """Ảnh thu nhỏ JPEG (có cache trên đĩa). File mã hoá không bao giờ có ảnh thu nhỏ."""
+        hit, miss = self._thumb_paths(file_id)
+        if hit.exists():
+            return hit.read_bytes()
+        if miss.exists():
+            return None
+        entry = self.catalog.get_file(file_id)
+        thumb = None
+        if not entry.encrypted and entry.status == "ready":
+            parts = self.catalog.get_parts(file_id)
+            raw = await self.backend.get_thumb(parts[0].message_id) if len(parts) == 1 else None
+            ext = PurePath(entry.name).suffix.lower()
+            if raw is None and ext in IMAGE_EXTS and 0 < entry.size <= THUMB_SOURCE_LIMIT:
+                raw = b"".join([c async for c in self.read_range(file_id, 0, entry.size - 1)])
+            if raw:
+                thumb = await asyncio.to_thread(make_thumbnail, raw)
+        if thumb:
+            hit.write_bytes(thumb)
+        else:
+            miss.touch()
+        return thumb
 
     # ---- đồng bộ file gửi thẳng vào kênh ----------------------------
     async def sync_from_channel(self) -> int:

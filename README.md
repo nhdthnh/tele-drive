@@ -10,6 +10,17 @@ Dùng tài khoản Telegram của bạn làm kho lưu trữ cloud cá nhân. Ý 
 - Có thể **mã hoá** từng file bằng mật khẩu (AES-256-GCM, khoá sinh bằng scrypt) trước khi gửi lên Telegram.
 - Danh mục file (SQLite) tự được **sao lưu lên kênh**. Sang máy mới chỉ cần đăng nhập là khôi phục được.
 
+## Xem trước
+
+- Nút **▦ Lưới / ☰ Danh sách** đổi kiểu hiển thị. Chế độ lưới có ảnh thu nhỏ cho ảnh và video
+  (ảnh thu nhỏ được lưu trong `data/thumbs`; file mã hoá không có ảnh thu nhỏ).
+- Bấm vào file để mở trình xem toàn màn hình: ảnh (bấm để xem kích thước thật, cuộn chuột để zoom,
+  **▶ Trình chiếu**), video (phát ngay, tua được, không cần tải hết), nhạc, PDF, văn bản (1 MB đầu).
+- Phím tắt: `←` `→` chuyển file, `Esc` đóng, `I` thông tin, `S` trình chiếu. Trên điện thoại vuốt ngang để chuyển.
+- File mã hoá: nhập mật khẩu, app giải mã ra file tạm để xem và xoá khi bạn chuyển file hoặc đóng.
+- Video MKV chỉ phát được nếu bên trong là H.264/VP9 với âm thanh AAC/Opus; ảnh HEIC chưa xem được.
+  Những file đó vẫn tải về được bình thường.
+
 ## Gửi file thẳng từ ứng dụng Telegram
 
 Bạn có thể gửi file trực tiếp vào kênh `TGDrive Storage` bằng ứng dụng Telegram (điện thoại hoặc máy tính).

@@ -163,3 +163,64 @@ async def test_sync_endpoint(make_client):
         r = await c.post("/api/sync")
         assert r.json() == {"imported": 1}
         assert [f["name"] for f in (await c.get("/api/search", params={"q": "tu-telegram"})).json()] == ["tu-telegram.txt"]
+
+
+# ---- xem trước ----
+async def _uploaded_id(c, data, name, password=None):
+    await _upload(c, data, name=name, password=password)
+    return next(f["id"] for f in (await c.get("/api/search", params={"q": name})).json())
+
+
+async def test_stream_full_and_ranges(make_client):
+    data = bytes(range(25))
+    async with make_client() as c:
+        fid = await _uploaded_id(c, data, "clip.mp4")
+        r = await c.get(f"/api/files/{fid}/stream")
+        assert r.status_code == 200 and r.content == data
+        assert r.headers["content-type"] == "video/mp4"
+        assert r.headers["accept-ranges"] == "bytes"
+        assert r.headers["content-disposition"].startswith("inline")
+        r = await c.get(f"/api/files/{fid}/stream", headers={"Range": "bytes=5-14"})
+        assert r.status_code == 206 and r.content == data[5:15]
+        assert r.headers["content-range"] == "bytes 5-14/25"
+        assert r.headers["content-length"] == "10"
+        r = await c.get(f"/api/files/{fid}/stream", headers={"Range": "bytes=20-"})
+        assert r.content == data[20:]
+        r = await c.get(f"/api/files/{fid}/stream", headers={"Range": "bytes=-3"})
+        assert r.content == data[-3:]
+        r = await c.get(f"/api/files/{fid}/stream", headers={"Range": "bytes=30-40"})
+        assert r.status_code == 416
+
+
+async def test_stream_mkv_served_as_webm(make_client):
+    async with make_client() as c:
+        fid = await _uploaded_id(c, b"m" * 5, "phim.mkv")
+        r = await c.get(f"/api/files/{fid}/stream")
+        assert r.headers["content-type"] == "video/webm"
+
+
+async def test_stream_encrypted_refused(make_client):
+    async with make_client() as c:
+        fid = await _uploaded_id(c, b"e" * 5, "secret.mp4", password="pw")
+        assert (await c.get(f"/api/files/{fid}/stream")).status_code == 400
+
+
+async def test_thumb_endpoint(make_client):
+    async with make_client() as c:
+        fid = await _uploaded_id(c, b"no image", "a.bin")
+        assert (await c.get(f"/api/files/{fid}/thumb")).status_code == 404
+
+
+async def test_encrypted_inline_preview_token_reusable(make_client):
+    async with make_client() as c:
+        fid = await _uploaded_id(c, b"secret video", "s.mp4", password="pw")
+        r = await c.post(f"/api/files/{fid}/prepare", json={"password": "pw", "inline": True})
+        job = await _wait_job(c, r.json()["job_id"])
+        url = f"/api/downloads/{job['token']}?inline=1"
+        r1 = await c.get(url, headers={"Range": "bytes=0-5"})
+        assert r1.status_code == 206 and r1.content == b"secret"
+        assert r1.headers["content-type"] == "video/mp4"
+        r2 = await c.get(url)
+        assert r2.content == b"secret video"
+        assert (await c.delete(f"/api/downloads/{job['token']}")).status_code == 200
+        assert (await c.get(url)).status_code == 404

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Protocol
+from typing import AsyncIterator, Callable, Protocol
 
 Progress = Callable[[int, int], None]  # (đã xong, tổng) của phần hiện tại
 
@@ -35,6 +35,12 @@ class StorageBackend(Protocol):
         """message_id của mọi tin nhắn có caption bắt đầu bằng prefix."""
 
     async def find_latest_by_caption(self, caption: str) -> int | None: ...
+
+    def read_range(self, message_id: int, offset: int, length: int) -> AsyncIterator[bytes]:
+        """Đọc length byte của file trong tin nhắn, bắt đầu từ offset (dùng để phát video)."""
+
+    async def get_thumb(self, message_id: int) -> bytes | None:
+        """Ảnh thu nhỏ Telegram đã tạo sẵn cho tin nhắn (nếu có)."""
 
     async def list_files(self, min_id: int) -> list[RemoteFile]:
         """Các tin nhắn có file với message_id > min_id, theo thứ tự tăng dần."""

@@ -170,6 +170,7 @@ async function refresh() {
     } else {
       const url = "/api/list" + (state.folderId != null ? "?folder_id=" + state.folderId : "");
       const data = await api("GET", url);
+      state.lastPath = data.path;
       renderCrumbs(data.path);
       renderRows(data.folders, data.files);
     }
@@ -192,35 +193,105 @@ function renderCrumbs(path, searching = false) {
 
 function openFolder(id) { state.folderId = id; refresh(); }
 
-function renderRows(folders, files) {
-  const rows = $("#rows"); rows.replaceChildren();
-  for (const f of folders) {
-    rows.append(el("tr", {},
-      el("td", {}, el("div", { class: "name" }, el("span", { class: "icon" }, "📁"),
-        el("a", { href: "#", onclick: (e) => { e.preventDefault(); openFolder(f.id); } }, f.name))),
-      el("td", { class: "num" }, "—"), el("td", { class: "date" }, ""),
-      el("td", { class: "ops" },
-        el("button", { class: "link", title: "Đổi tên", onclick: () => renameFolder(f) }, "✏️"),
-        el("button", { class: "link", title: "Di chuyển", onclick: () => moveItem("folder", f) }, "📂"),
-        el("button", { class: "link danger", title: "Xoá", onclick: () => deleteFolder(f) }, "🗑"))));
+// ---------- loại file ----------
+const KINDS = {
+  image: ["jpg", "jpeg", "png", "gif", "webp", "bmp", "svg", "avif"],
+  video: ["mp4", "webm", "mkv", "mov", "m4v"],
+  audio: ["mp3", "m4a", "ogg", "opus", "flac", "wav", "aac"],
+  pdf: ["pdf"],
+  text: ["txt", "md", "log", "csv", "json", "xml", "yml", "yaml", "ini", "cfg", "py", "js", "ts", "html", "css",
+         "sql", "sh", "bat", "ps1", "java", "c", "cpp", "h", "cs", "go", "rs", "php", "rb", "srt", "vtt"],
+};
+function kindOf(name) {
+  const ext = name.includes(".") ? name.split(".").pop().toLowerCase() : "";
+  for (const [k, exts] of Object.entries(KINDS)) if (exts.includes(ext)) return k;
+  return "other";
+}
+const hasThumb = (f) => !f.encrypted && (kindOf(f.name) === "image" || kindOf(f.name) === "video");
+const thumbUrl = (f) => `/api/files/${f.id}/thumb`;
+
+// ---------- chế độ xem ----------
+state.view = localStorage.getItem("tgd-view") === "grid" ? "grid" : "list";
+function setView(v) {
+  state.view = v; localStorage.setItem("tgd-view", v);
+  $("#btn-view").textContent = v === "grid" ? "☰ Danh sách" : "▦ Lưới";
+  renderRows(state.folders || [], state.files || []);
+}
+
+function fileOps(f) {
+  return [
+    el("button", { class: "link", title: "Tải về", onclick: (e) => { e.stopPropagation(); download(f); } }, "⬇"),
+    el("button", { class: "link", title: "Đổi tên", onclick: (e) => { e.stopPropagation(); renameFile(f); } }, "✏️"),
+    el("button", { class: "link", title: "Di chuyển", onclick: (e) => { e.stopPropagation(); moveItem("file", f); } }, "📂"),
+    el("button", { class: "link danger", title: "Xoá", onclick: (e) => { e.stopPropagation(); deleteFile(f); } }, "🗑"),
+  ];
+}
+function folderOps(f) {
+  return [
+    el("button", { class: "link", title: "Đổi tên", onclick: (e) => { e.stopPropagation(); renameFolder(f); } }, "✏️"),
+    el("button", { class: "link", title: "Di chuyển", onclick: (e) => { e.stopPropagation(); moveItem("folder", f); } }, "📂"),
+    el("button", { class: "link danger", title: "Xoá", onclick: (e) => { e.stopPropagation(); deleteFolder(f); } }, "🗑"),
+  ];
+}
+
+function thumbBox(f) {
+  const box = el("div", { class: "thumb" });
+  const icon = el("span", { class: "big-icon" }, f.encrypted ? "🔒" : fileIcon(f.name));
+  box.append(icon);
+  if (hasThumb(f)) {
+    const img = el("img", { loading: "lazy", alt: "", src: thumbUrl(f) });
+    img.addEventListener("load", () => icon.remove());
+    img.addEventListener("error", () => img.remove());
+    box.append(img);
   }
-  for (const f of files) {
-    const name = el("div", { class: "name" }, el("span", { class: "icon" }, fileIcon(f.name)),
-      el("a", { href: "#", title: "Tải về", onclick: (e) => { e.preventDefault(); download(f); } }, f.name));
-    if (f.encrypted) name.append(el("span", { class: "lock", title: "Đã mã hoá" }, "🔒"));
-    rows.append(el("tr", {},
-      el("td", {}, name),
-      el("td", { class: "num" }, fmtSize(f.size)),
-      el("td", { class: "date" }, fmtDate(f.created_at)),
-      el("td", { class: "ops" },
-        el("button", { class: "link", title: "Tải về", onclick: () => download(f) }, "⬇"),
-        el("button", { class: "link", title: "Đổi tên", onclick: () => renameFile(f) }, "✏️"),
-        el("button", { class: "link", title: "Di chuyển", onclick: () => moveItem("file", f) }, "📂"),
-        el("button", { class: "link danger", title: "Xoá", onclick: () => deleteFile(f) }, "🗑"))));
+  if (kindOf(f.name) === "video" && !f.encrypted) box.append(el("span", { class: "play" }, "▶"));
+  return box;
+}
+
+function renderRows(folders, files) {
+  state.folders = folders; state.files = files;
+  const grid = state.view === "grid";
+  $("table.files").hidden = grid; $("#grid").hidden = !grid;
+  const rows = $("#rows"); rows.replaceChildren();
+  const tiles = $("#grid"); tiles.replaceChildren();
+  if (grid) {
+    for (const f of folders) {
+      tiles.append(el("div", { class: "tile", title: f.name, onclick: () => openFolder(f.id) },
+        el("div", { class: "thumb" }, el("span", { class: "big-icon" }, "📁")),
+        el("div", { class: "tname" }, f.name),
+        el("div", { class: "tops" }, ...folderOps(f))));
+    }
+    for (const f of files) {
+      tiles.append(el("div", { class: "tile", title: `${f.name} · ${fmtSize(f.size)}`, onclick: () => openViewer(f) },
+        thumbBox(f),
+        el("div", { class: "tname" }, f.name),
+        el("div", { class: "tops" }, ...fileOps(f))));
+    }
+  } else {
+    for (const f of folders) {
+      rows.append(el("tr", {},
+        el("td", {}, el("div", { class: "name" }, el("span", { class: "icon" }, "📁"),
+          el("a", { href: "#", onclick: (e) => { e.preventDefault(); openFolder(f.id); } }, f.name))),
+        el("td", { class: "num" }, "—"), el("td", { class: "date" }, ""),
+        el("td", { class: "ops" }, ...folderOps(f))));
+    }
+    for (const f of files) {
+      const name = el("div", { class: "name" }, el("span", { class: "icon" }, fileIcon(f.name)),
+        el("a", { href: "#", title: "Xem", onclick: (e) => { e.preventDefault(); openViewer(f); } }, f.name));
+      if (f.encrypted) name.append(el("span", { class: "lock", title: "Đã mã hoá" }, "🔒"));
+      rows.append(el("tr", {},
+        el("td", {}, name),
+        el("td", { class: "num" }, fmtSize(f.size)),
+        el("td", { class: "date" }, fmtDate(f.created_at)),
+        el("td", { class: "ops" }, ...fileOps(f))));
+    }
   }
   $("#empty").hidden = folders.length + files.length > 0;
   $("#empty").textContent = state.searching ? "Không tìm thấy file nào." : "Thư mục trống. Kéo thả file vào đây để tải lên.";
 }
+
+$("#btn-view").addEventListener("click", () => setView(state.view === "grid" ? "list" : "grid"));
+$("#btn-view").textContent = state.view === "grid" ? "☰ Danh sách" : "▦ Lưới";
 
 let searchTimer;
 $("#search").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(refresh, 250); });
@@ -296,7 +367,7 @@ $("#btn-sync").addEventListener("click", async (ev) => {
 
 // Server tự đồng bộ mỗi 60 giây; trang tự làm mới danh sách để hiện file mới.
 setInterval(() => {
-  if (!$("#view-drive").hidden && !document.hidden && !$("#dlg").open && !state.searching) refresh();
+  if (!$("#view-drive").hidden && !document.hidden && !$("#dlg").open && !state.searching && $("#viewer").hidden) refresh();
 }, 30000);
 
 // ---------- upload ----------

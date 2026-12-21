@@ -53,6 +53,7 @@
     <div class="toolbar">
       <nav id="crumbs" class="crumbs"></nav>
       <div class="actions">
+        <button id="btn-view" title="Đổi kiểu hiển thị">▦ Lưới</button>
         <button id="btn-sync" title="Lấy các file bạn gửi thẳng vào kênh TGDrive Storage bằng ứng dụng Telegram">⟳ Đồng bộ</button>
         <button id="btn-newfolder">＋ Thư mục mới</button>
         <label class="encrypt"><input type="checkbox" id="chk-encrypt"> Mã hoá bằng mật khẩu</label>
@@ -65,6 +66,7 @@
         <thead><tr><th>Tên</th><th class="num">Kích thước</th><th>Ngày</th><th></th></tr></thead>
         <tbody id="rows"></tbody>
       </table>
+      <div id="grid" class="grid" hidden></div>
       <p id="empty" class="empty" hidden>Thư mục trống. Kéo thả file vào đây để tải lên.</p>
       <div class="drop-hint">Thả file để tải lên</div>
     </div>
@@ -86,7 +88,28 @@
     </form>
   </dialog>
 
+  <!-- Trình xem toàn màn hình -->
+  <div id="viewer" class="viewer" hidden>
+    <div class="v-top">
+      <div class="v-title"><span id="v-title"></span> <span id="v-count" class="v-count"></span></div>
+      <div class="v-actions">
+        <button id="v-slide" class="v-btn" title="Trình chiếu ảnh (phím S)">▶ Trình chiếu</button>
+        <button id="v-info" class="v-btn" title="Thông tin (phím I)">ⓘ</button>
+        <button id="v-dl" class="v-btn" title="Tải về">⬇ Tải về</button>
+        <button id="v-close" class="v-btn" title="Đóng (Esc)">✕</button>
+      </div>
+    </div>
+    <div class="v-body">
+      <button class="v-nav v-prev" id="v-prev" title="Trước (←)">‹</button>
+      <div id="v-stage" class="v-stage"></div>
+      <button class="v-nav v-next" id="v-next" title="Sau (→)">›</button>
+      <aside id="v-panel" class="v-panel" hidden></aside>
+    </div>
+    <div id="v-strip" class="v-strip"></div>
+  </div>
+
   <div id="toast" class="toast" hidden></div>
   <script src="app.js"></script>
+  <script src="viewer.js"></script>
 </body>
 </html>

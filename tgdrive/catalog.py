@@ -178,6 +178,11 @@ class Catalog:
             stack.extend(r[0] for r in self._q("SELECT id FROM folders WHERE parent_id=?", (fid,)))
         return ids
 
+    def file_ids_in_tree(self, folder_id: int) -> list[int]:
+        folder_ids = self._subtree(folder_id)
+        marks = ",".join("?" * len(folder_ids))
+        return [r[0] for r in self._q(f"SELECT id FROM files WHERE folder_id IN ({marks})", tuple(folder_ids))]
+
     def delete_folder(self, folder_id: int) -> list[int]:
         with self._lock:
             self.get_folder(folder_id)
