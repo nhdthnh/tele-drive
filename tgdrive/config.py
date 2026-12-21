@@ -22,7 +22,9 @@ def _read_env(path: Path) -> dict[str, str]:
 
 
 def load_api(env_file: Path = ENV_FILE) -> tuple[int, str] | None:
-    env = _read_env(env_file)
+    """Đọc api_id / api_hash từ file .env, hoặc từ biến môi trường (khi chạy trên máy chủ như Render)."""
+    env = {k: v for k in ("TG_API_ID", "TG_API_HASH") if (v := os.environ.get(k, "").strip())}
+    env = {**_read_env(env_file), **env}
     try:
         return int(env["TG_API_ID"]), env["TG_API_HASH"]
     except (KeyError, ValueError):

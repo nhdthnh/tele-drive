@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Awaitable, Callable, Literal, TypeVar
 
 from telethon import TelegramClient
+from telethon.sessions import StringSession
 from telethon.errors import FileReferenceExpiredError, FloodWaitError, SessionPasswordNeededError
 from telethon.tl.functions.channels import CreateChannelRequest
 from telethon.tl.types import DocumentAttributeFilename, PeerChannel
@@ -245,7 +246,10 @@ CODE_REUSE_SECONDS = 600
 
 
 class TelegramSession:
-    def __init__(self, api_id: int, api_hash: str, session_path: Path | None, client: Any = None):
+    def __init__(self, api_id: int, api_hash: str, session_path: Path | None, client: Any = None,
+                 session_string: str | None = None):
+        if client is None and session_string:
+            client = TelegramClient(StringSession(session_string), api_id, api_hash)
         if client is None:
             Path(session_path).parent.mkdir(parents=True, exist_ok=True)  # type: ignore[arg-type]
             client = TelegramClient(str(session_path), api_id, api_hash)
@@ -305,6 +309,11 @@ class TelegramSession:
         except Exception as e:  # noqa: BLE001
             raise LoginError(_login_message(e)) from e
         self._stage = "done"
+
+    async def notify(self, text: str) -> None:
+        """Gửi tin nhắn vào Saved Messages (Tin nhắn đã lưu) của chính bạn."""
+        await self.connect()
+        await retry(lambda: self.client.send_message("me", text))
 
     async def log_out(self) -> None:
         await self.client.log_out()

@@ -1,0 +1,27 @@
+# Render Blueprint: Render → New → Blueprint → chọn repo này.
+# Các biến sync: false sẽ được Render hỏi khi tạo (KHÔNG ghi giá trị bí mật vào file này).
+services:
+  - type: web
+    name: tele-drive
+    runtime: python
+    plan: free
+    region: singapore
+    buildCommand: pip install .
+    startCommand: python -m tgdrive
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.8"
+      - key: TGDRIVE_HOST
+        value: "0.0.0.0"
+      - key: TGDRIVE_BACKUP_DELAY  # sao lưu danh mục lên Telegram sau 5 giây (ổ đĩa Render bị xoá khi ngủ)
+        value: "5"
+      - key: TGDRIVE_SECRET        # khoá ký phiên đăng nhập web, Render tự tạo
+        generateValue: true
+      - key: TGDRIVE_PASSWORD      # mật khẩu đăng nhập trang web, ít nhất 10 ký tự
+        sync: false
+      - key: TG_API_ID
+        sync: false
+      - key: TG_API_HASH
+        sync: false
+      - key: TG_SESSION            # chuỗi từ lệnh: python -m tgdrive new-session
+        sync: false

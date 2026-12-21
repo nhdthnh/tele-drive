@@ -78,12 +78,16 @@ async function askText(title, label, value = "", type = "text") {
 
 // ---------- views ----------
 function show(view) {
-  for (const v of ["setup", "login", "drive"]) $("#view-" + v).hidden = v !== view;
+  for (const v of ["auth", "setup", "login", "drive"]) $("#view-" + v).hidden = v !== view;
   $("#search").hidden = view !== "drive";
 }
 
 async function boot() {
   try {
+    const a = await api("GET", "/api/auth/status");
+    state.remote = a.remote;
+    $("#btn-logout").hidden = !(a.remote && a.logged_in);
+    if (a.remote && !a.logged_in) { showAuthStep("pass"); return show("auth"); }
     const s = await api("GET", "/api/status");
     if (!s.configured) return show("setup");
     if (!s.authorized) { showLoginStep(s.stage); return show("login"); }
@@ -94,6 +98,43 @@ async function boot() {
     toast(e.message, true);
   }
 }
+
+// ---------- đăng nhập trang web (chế độ máy chủ) ----------
+let authChallenge = null;
+function showAuthStep(step) {
+  $("#form-auth-pass").hidden = step !== "pass";
+  $("#form-auth-code").hidden = step !== "code";
+  setTimeout(() => $(step === "pass" ? "#form-auth-pass input" : "#form-auth-code input").focus(), 0);
+}
+$("#form-auth-pass").addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  withBusy(ev.target, async () => {
+    const password = new FormData(ev.target).get("password");
+    ev.target.reset();  // xoá ô mật khẩu sau mỗi lần thử, đúng hay sai
+    const r = await api("POST", "/api/auth/password", { password });
+    authChallenge = r.challenge;
+    showAuthStep("code");
+    toast("Đã gửi mã vào Tin nhắn đã lưu trong Telegram.");
+  });
+});
+$("#form-auth-code").addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  withBusy(ev.target, async () => {
+    try {
+      await api("POST", "/api/auth/code", { challenge: authChallenge, code: new FormData(ev.target).get("code") });
+    } catch (e) {
+      if (/hết hạn|quá nhiều/.test(e.message)) { ev.target.reset(); showAuthStep("pass"); }
+      throw e;
+    }
+    ev.target.reset();
+    boot();
+  });
+});
+$("#btn-auth-back").addEventListener("click", () => showAuthStep("pass"));
+$("#btn-logout").addEventListener("click", async () => {
+  try { await api("POST", "/api/auth/logout"); } catch { /* bỏ qua */ }
+  location.reload();
+});
 
 $("#form-setup").addEventListener("submit", async (ev) => {
   ev.preventDefault();

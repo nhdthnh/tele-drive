@@ -10,7 +10,23 @@
   <header class="topbar">
     <div class="brand"><span class="logo">☁</span> TGDrive Lite</div>
     <input id="search" type="search" placeholder="Tìm file theo tên…" hidden>
+    <button id="btn-logout" class="link" hidden title="Đăng xuất khỏi trang này">Đăng xuất</button>
   </header>
+
+  <!-- Đăng nhập trang web (khi chạy trên máy chủ) -->
+  <section id="view-auth" class="card narrow" hidden>
+    <h1>Đăng nhập</h1>
+    <form id="form-auth-pass">
+      <label>Mật khẩu <input name="password" type="password" required autocomplete="current-password"></label>
+      <button class="primary">Tiếp tục</button>
+    </form>
+    <form id="form-auth-code" hidden>
+      <p class="muted">Mã 6 số vừa được gửi vào <b>Tin nhắn đã lưu (Saved Messages)</b> trong Telegram của chủ tài khoản.</p>
+      <label>Mã xác thực <input name="code" inputmode="numeric" maxlength="6" required autocomplete="one-time-code"></label>
+      <button class="primary">Đăng nhập</button>
+      <div class="links"><button type="button" class="link" id="btn-auth-back">Nhập lại mật khẩu</button></div>
+    </form>
+  </section>
 
   <!-- Thiết lập api_id / api_hash -->
   <section id="view-setup" class="card narrow" hidden>

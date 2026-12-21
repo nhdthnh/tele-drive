@@ -102,6 +102,11 @@ class FakeSession:
         self.backend = FakeBackend()
         self.backend.channel_id = 1  # type: ignore[attr-defined]
         self.stage = "done" if authorized else "phone"
+        self.notes: list[str] = []  # tin nhắn gửi vào Saved Messages
+
+    async def notify(self, text: str) -> None:
+        self.notes.append(text)
+        print("[Saved Messages giả]", text.replace("\n", " | "), flush=True)
 
     def login_stage(self) -> str:
         return self.stage

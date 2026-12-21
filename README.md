@@ -76,6 +76,42 @@ Muốn thử giao diện mà không đụng tới Telegram thật thì chạy ch
 $env:TGDRIVE_FAKE = "1"; .venv\Scripts\python -m tgdrive
 ```
 
+## Đưa lên mạng bằng Render (miễn phí)
+
+Chạy app trên [Render](https://render.com) để dùng từ bất kỳ đâu mà không cần bật máy. Trang web có
+đăng nhập riêng: **mật khẩu của app + mã 6 số gửi vào Tin nhắn đã lưu (Saved Messages) Telegram** của bạn.
+Trên máy chủ không có trang đăng nhập Telegram: phiên Telegram được tạo trên máy bạn rồi dán vào Render.
+
+1. **Tạo phiên Telegram riêng cho máy chủ** (trên máy bạn, trong PowerShell):
+
+   ```powershell
+   C:\venvs\tgdrive\Scripts\python -m tgdrive new-session
+   ```
+
+   Nhập số điện thoại, mã Telegram và mật khẩu 2 lớp **ngay trong cửa sổ lệnh**. Lệnh in ra một chuỗi dài:
+   đó là `TG_SESSION`. **Giữ bí mật**: ai có chuỗi này là vào được Telegram của bạn.
+   Đây là phiên mới, tách khỏi phiên của app trên máy (Telegram huỷ phiên nếu một phiên chạy cùng lúc ở hai nơi).
+   Thu hồi bất cứ lúc nào: Telegram → Cài đặt → Thiết bị.
+
+2. **Render** → *New* → *Blueprint* → kết nối GitHub và chọn repo này. Render đọc `render.yaml` và hỏi:
+   - `TG_API_ID`, `TG_API_HASH`: như trong file `.env` trên máy bạn.
+   - `TG_SESSION`: chuỗi ở bước 1.
+   - `TGDRIVE_PASSWORD`: mật khẩu đăng nhập trang web, **ít nhất 10 ký tự**, đừng dùng lại mật khẩu khác.
+
+3. Mở địa chỉ Render cấp, dạng `https://tele-drive-xxxx.onrender.com`. Nhập mật khẩu → mở Telegram,
+   vào **Tin nhắn đã lưu** lấy mã 6 số → đăng nhập. Trang nhớ đăng nhập 30 ngày trên thiết bị đó.
+   Mỗi lần có người đăng nhập thành công, Telegram của bạn nhận một tin báo.
+
+Lưu ý khi chạy trên Render miễn phí:
+- App **ngủ sau 15 phút** không ai dùng; lần mở sau chờ khoảng 30–60 giây. File gửi thẳng vào kênh được
+  đồng bộ khi app thức.
+- Ổ đĩa bị xoá mỗi lần app ngủ: danh mục được sao lưu lên kênh Telegram sau mỗi thay đổi và tự khôi phục
+  khi khởi động. Dữ liệu file luôn nằm trên Telegram.
+- **Dùng một nơi tại một thời điểm**: nếu vừa dùng Render vừa dùng app trên máy, hai bên có danh mục riêng
+  và có thể ghi đè nhau. Khi đã chuyển sang Render, hãy tắt app trên máy.
+- Cấu hình miễn phí yếu (512 MB RAM): tải lên/tải về file lớn và mã hoá bằng mật khẩu sẽ chậm hơn trên máy.
+- Đổi `TGDRIVE_PASSWORD` (hoặc `TGDRIVE_SECRET`) trên Render là mọi thiết bị đang đăng nhập bị đăng xuất.
+
 ## Dữ liệu nằm ở đâu
 
 | Ở đâu | Nội dung |

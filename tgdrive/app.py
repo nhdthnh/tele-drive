@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import mimetypes
+import os
 import re
 import secrets
 import shutil
@@ -25,6 +26,7 @@ from . import config
 from .catalog import Catalog, NotFound
 from .crypto import WrongPassword
 from .jobs import Job, JobManager
+from .remote import AuthError, RemoteAuth
 from .service import DriveService, IntegrityError, UploadCancelled, restore_catalog_if_missing
 
 log = logging.getLogger(__name__)
@@ -78,7 +80,9 @@ def parse_range(header: str | None, size: int) -> tuple[int, int] | None:
 
 def _default_session_factory(api_id: int, api_hash: str, session_path: Path) -> Any:
     from .telegram import TelegramSession
-    return TelegramSession(api_id, api_hash, session_path)
+    # Trên máy chủ (Render…) ổ đĩa bị xoá mỗi lần khởi động lại: phiên lấy từ biến môi trường.
+    return TelegramSession(api_id, api_hash, session_path,
+                           session_string=os.environ.get("TG_SESSION", "").strip() or None)
 
 
 def _describe_error(e: BaseException) -> str:
@@ -274,6 +278,15 @@ class BatchIn(BaseModel):
     dest: int | None = None  # thư mục đích (None = gốc) cho move / copy
 
 
+class AuthPasswordIn(BaseModel):
+    password: str
+
+
+class AuthCodeIn(BaseModel):
+    challenge: str
+    code: str
+
+
 class PrepareIn(BaseModel):
     password: str | None = None
     inline: bool = False  # true = để xem trước: link dùng lại được (cho video tua) đến khi đóng
@@ -282,7 +295,19 @@ class PrepareIn(BaseModel):
 def create_app(data_dir: Path | None = None, env_file: Path | None = None,
                session_factory: Callable[..., Any] | None = None,
                backup_delay: float = 30.0, sync_interval: float = 60.0,
-               undo_seconds: float = 10.0) -> FastAPI:
+               undo_seconds: float = 10.0, remote_password: str | None = None,
+               remote_secret: str | None = None, hosts: list[str] | None = None) -> FastAPI:
+    """remote_password: bật chế độ máy chủ (mặc định lấy từ biến TGDRIVE_PASSWORD) — mọi API cần
+    đăng nhập bằng mật khẩu + mã gửi qua Telegram, và không thể đăng nhập Telegram qua web."""
+    env = os.environ
+    remote_password = remote_password if remote_password is not None else env.get("TGDRIVE_PASSWORD") or None
+    remote_secret = remote_secret if remote_secret is not None else env.get("TGDRIVE_SECRET") or None
+    if hosts is None:
+        hosts = [h.strip() for h in env.get("TGDRIVE_HOSTS", "").split(",") if h.strip()]
+        if env.get("RENDER_EXTERNAL_HOSTNAME"):
+            hosts.append(env["RENDER_EXTERNAL_HOSTNAME"])
+    if remote_password and not remote_secret:
+        raise RuntimeError("Chế độ máy chủ cần biến TGDRIVE_SECRET (một chuỗi ngẫu nhiên dài)")
     rt = Runtime(Path(data_dir or config.DATA_DIR), Path(env_file or config.ENV_FILE),
                  session_factory or _default_session_factory, backup_delay, sync_interval,
                  undo_seconds=undo_seconds)
@@ -303,7 +328,32 @@ def create_app(data_dir: Path | None = None, env_file: Path | None = None,
 
     app = FastAPI(title="TGDrive Lite", lifespan=lifespan)
     app.state.rt = rt
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=ALLOWED_HOSTS)
+
+    auth: RemoteAuth | None = None
+    if remote_password:
+        async def notify(text: str) -> None:
+            session = rt.get_session()
+            if session is None:
+                raise AuthError("Máy chủ chưa được cấu hình Telegram (TG_API_ID, TG_API_HASH, TG_SESSION)", 503)
+            await session.notify(text)
+        auth = RemoteAuth(remote_password, remote_secret.encode(), notify)  # type: ignore[union-attr]
+    app.state.auth = auth
+    COOKIE = "tgd_auth"
+    PUBLIC_API = ("/api/auth/",)
+    BLOCKED_REMOTE = ("/api/config", "/api/login/")
+
+    @app.middleware("http")
+    async def require_login(request: Request, call_next):
+        path = request.url.path
+        if auth and path.startswith("/api/"):
+            if path.startswith(BLOCKED_REMOTE):
+                return JSONResponse({"detail": "Không dùng được trên máy chủ. Phiên Telegram lấy từ TG_SESSION."},
+                                    status_code=403)
+            if not path.startswith(PUBLIC_API) and not auth.check(request.cookies.get(COOKIE)):
+                return JSONResponse({"detail": "Cần đăng nhập"}, status_code=401)
+        return await call_next(request)
+
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=ALLOWED_HOSTS + hosts)
 
     @app.middleware("http")
     async def require_custom_header(request: Request, call_next):
@@ -320,6 +370,48 @@ def create_app(data_dir: Path | None = None, env_file: Path | None = None,
     @app.exception_handler(ValueError)
     async def _ve(_: Request, e: ValueError):
         return JSONResponse({"detail": str(e)}, status_code=400)
+
+    @app.exception_handler(AuthError)
+    async def _ae(_: Request, e: AuthError):
+        return JSONResponse({"detail": str(e)}, status_code=e.status)
+
+    # ---- đăng nhập trang web (chỉ ở chế độ máy chủ) ----------------------
+    def _ip(request: Request) -> str:
+        return request.client.host if request.client else "?"
+
+    @app.get("/api/auth/status")
+    async def auth_status(request: Request):
+        if not auth:
+            return {"remote": False, "logged_in": True}
+        return {"remote": True, "logged_in": auth.check(request.cookies.get(COOKIE))}
+
+    @app.post("/api/auth/password")
+    async def auth_password(body: AuthPasswordIn, request: Request):
+        if not auth:
+            raise HTTPException(404)
+        try:
+            return {"challenge": await auth.start(body.password, _ip(request))}
+        except AuthError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            log.warning("Không gửi được mã đăng nhập qua Telegram", exc_info=True)
+            raise HTTPException(502, f"Không gửi được mã qua Telegram: {_describe_error(e)}") from e
+
+    @app.post("/api/auth/code")
+    async def auth_code(body: AuthCodeIn, request: Request):
+        if not auth:
+            raise HTTPException(404)
+        token = await auth.verify(body.challenge, body.code, _ip(request))
+        resp = JSONResponse({"ok": True})
+        resp.set_cookie(COOKIE, token, max_age=30 * 24 * 3600, httponly=True, samesite="strict",
+                        secure=request.url.scheme == "https", path="/")
+        return resp
+
+    @app.post("/api/auth/logout")
+    async def auth_logout():
+        resp = JSONResponse({"ok": True})
+        resp.delete_cookie(COOKIE, path="/")
+        return resp
 
     def svc_now() -> DriveService:
         if not rt.service:
