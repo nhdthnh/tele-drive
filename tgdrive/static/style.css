@@ -159,3 +159,25 @@ dialog p { margin: 0 0 10px; }
   .v-slide-label { display: none; }
   .grid { grid-template-columns: repeat(auto-fill, minmax(105px, 1fr)); gap: 8px; padding: 10px; }
 }
+
+/* ---------- chọn nhiều, thao tác hàng loạt ---------- */
+.dropzone { user-select: none; }
+.dropzone .files a, .dropzone .tname { user-select: text; }
+.item.sel { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.tile.sel { border-color: var(--accent); }
+.tile.sel:hover { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+tr.item.sel td { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.item.cut { opacity: .45; }
+.thumb img { -webkit-user-drag: none; }
+.marquee { position: absolute; z-index: 5; pointer-events: none; border: 1px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent); border-radius: 2px; }
+.selbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; padding: 8px 12px;
+  background: color-mix(in srgb, var(--accent) 10%, var(--card)); border: 1px solid var(--line); border-radius: var(--radius); }
+.selbar #sel-count { font-weight: 600; margin-right: 6px; }
+.selbar button.danger { color: var(--danger); }
+.selbar #sel-clear { margin-left: auto; }
+.undo-toast { z-index: 61; position: fixed; left: 24px; bottom: 24px; display: flex; gap: 12px; align-items: center;
+  background: #333; color: #fff; padding: 10px 16px; border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,.25); }
+.undo-toast #undo-btn { color: #7cc4ff; font-weight: 600; }
+.undo-toast .muted { color: #bbb; }
+@media (max-width: 640px) { .undo-toast { left: 12px; right: 12px; bottom: 12px; } }

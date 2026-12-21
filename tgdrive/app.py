@@ -110,6 +110,26 @@ class Runtime:
     sync_task: asyncio.Task | None = None
     sync_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     ready_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    undo_seconds: float = 10.0
+    undos: dict[str, tuple[float, str, Any]] = field(default_factory=dict)  # id -> (hạn, loại, dữ liệu)
+    purge_task: asyncio.Task | None = None
+
+    def add_undo(self, kind: str, data: Any) -> str:
+        now = time.monotonic()
+        for k in [k for k, v in self.undos.items() if v[0] < now]:
+            del self.undos[k]
+        uid = secrets.token_urlsafe(12)
+        self.undos[uid] = (now + self.undo_seconds, kind, data)
+        return uid
+
+    async def _purge_loop(self) -> None:
+        # thêm 1 giây dự phòng để yêu cầu hoàn tác sát giờ vẫn kịp
+        while True:
+            await asyncio.sleep(min(1.0, max(self.undo_seconds / 4, 0.05)))
+            try:
+                await self.service.purge_trash(self.undo_seconds + 1)  # type: ignore[union-attr]
+            except Exception:  # noqa: BLE001
+                log.warning("Xoá hẳn file trong thùng rác tạm thất bại, sẽ thử lại", exc_info=True)
 
     @property
     def tmp_dir(self) -> Path:
@@ -151,6 +171,7 @@ class Runtime:
             catalog.set_meta("channel_id", str(backend.channel_id), notify=False)
             service = DriveService(catalog, backend, self.tmp_dir)
             await service.cleanup_stale()
+            await service.purge_trash(0)  # mục đã xoá trước khi tắt app: hết hạn hoàn tác
             self.backup_event = asyncio.Event()
             loop = asyncio.get_running_loop()
             catalog.on_change = lambda: loop.call_soon_threadsafe(self.backup_event.set)
@@ -158,6 +179,7 @@ class Runtime:
             self.catalog, self.service = catalog, service
             if self.sync_interval > 0:
                 self.sync_task = asyncio.create_task(self._sync_loop())
+            self.purge_task = asyncio.create_task(self._purge_loop())
             return service
 
     async def sync(self) -> int:
@@ -191,6 +213,8 @@ class Runtime:
         await self.jobs.wait_all()
         if self.sync_task:
             self.sync_task.cancel()
+        if self.purge_task:
+            self.purge_task.cancel()
         if self.backup_task:
             self.backup_task.cancel()
             if self.backup_event and self.backup_event.is_set() and self.service:
@@ -244,6 +268,12 @@ class FilePatch(BaseModel):
     move: bool = False
 
 
+class BatchIn(BaseModel):
+    files: list[int] = []
+    folders: list[int] = []
+    dest: int | None = None  # thư mục đích (None = gốc) cho move / copy
+
+
 class PrepareIn(BaseModel):
     password: str | None = None
     inline: bool = False  # true = để xem trước: link dùng lại được (cho video tua) đến khi đóng
@@ -251,9 +281,11 @@ class PrepareIn(BaseModel):
 
 def create_app(data_dir: Path | None = None, env_file: Path | None = None,
                session_factory: Callable[..., Any] | None = None,
-               backup_delay: float = 30.0, sync_interval: float = 60.0) -> FastAPI:
+               backup_delay: float = 30.0, sync_interval: float = 60.0,
+               undo_seconds: float = 10.0) -> FastAPI:
     rt = Runtime(Path(data_dir or config.DATA_DIR), Path(env_file or config.ENV_FILE),
-                 session_factory or _default_session_factory, backup_delay, sync_interval)
+                 session_factory or _default_session_factory, backup_delay, sync_interval,
+                 undo_seconds=undo_seconds)
     rt.data_dir.mkdir(parents=True, exist_ok=True)
     shutil.rmtree(rt.tmp_dir, ignore_errors=True)
     rt.tmp_dir.mkdir(parents=True, exist_ok=True)
@@ -381,11 +413,13 @@ def create_app(data_dir: Path | None = None, env_file: Path | None = None,
     @app.patch("/api/folders/{folder_id}")
     async def patch_folder(folder_id: int, body: FolderPatch):
         svc = await rt.ensure_ready()
+        old = svc.catalog.get_folder(folder_id)
         if body.name is not None:
             svc.catalog.rename_folder(folder_id, body.name)
         if body.move or body.parent_id is not None:
             svc.catalog.move_folder(folder_id, body.parent_id)
-        return asdict(svc.catalog.get_folder(folder_id))
+        undo_id = rt.add_undo("moves", [("folder", folder_id, old.parent_id, old.name)])
+        return {**asdict(svc.catalog.get_folder(folder_id)), "undo_id": undo_id}
 
     @app.delete("/api/folders/{folder_id}")
     async def delete_folder(folder_id: int):
@@ -436,11 +470,70 @@ def create_app(data_dir: Path | None = None, env_file: Path | None = None,
     @app.patch("/api/files/{file_id}")
     async def patch_file(file_id: int, body: FilePatch):
         svc = await rt.ensure_ready()
+        old = svc.catalog.get_file(file_id)
         if body.name is not None:
             svc.catalog.rename_file(file_id, body.name)
         if body.move or body.folder_id is not None:
             svc.catalog.move_file(file_id, body.folder_id)
-        return asdict(svc.catalog.get_file(file_id))
+        undo_id = rt.add_undo("moves", [("file", file_id, old.folder_id, old.name)])
+        return {**asdict(svc.catalog.get_file(file_id)), "undo_id": undo_id}
+
+    # ---- thao tác hàng loạt (có hoàn tác) ---------------------------------
+    @app.post("/api/batch/delete")
+    async def batch_delete(body: BatchIn):
+        svc = await rt.ensure_ready()
+        batch = svc.catalog.trash(body.files, body.folders)
+        return {"undo_id": rt.add_undo("trash", batch), "undo_seconds": rt.undo_seconds}
+
+    @app.post("/api/batch/move")
+    async def batch_move(body: BatchIn):
+        svc = await rt.ensure_ready()
+        moves = svc.catalog.move_items(body.files, body.folders, body.dest)
+        return {"undo_id": rt.add_undo("moves", moves), "undo_seconds": rt.undo_seconds}
+
+    @app.post("/api/batch/copy")
+    async def batch_copy(body: BatchIn):
+        svc = await rt.ensure_ready()
+        cat = svc.catalog
+        if body.dest is not None:
+            dest_path = {p.id for p in cat.folder_path(body.dest)}
+            if dest_path & set(body.folders):
+                raise ValueError("Không thể sao chép thư mục vào chính nó hoặc thư mục con")
+        for fid in body.files:
+            cat.get_file(fid)
+        for fid in body.folders:
+            cat.get_folder(fid)
+        made_files = [cat.copy_file(fid, body.dest).id for fid in body.files]
+        made_folders = [cat.copy_folder(fid, body.dest).id for fid in body.folders]
+        return {"undo_id": rt.add_undo("copy", (made_files, made_folders)), "undo_seconds": rt.undo_seconds}
+
+    @app.post("/api/undo/{undo_id}")
+    async def undo(undo_id: str):
+        svc = await rt.ensure_ready()
+        rec = rt.undos.pop(undo_id, None)
+        if rec is None or rec[0] < time.monotonic():
+            raise HTTPException(410, "Đã hết thời gian hoàn tác")
+        _, kind, data = rec
+        if kind == "trash":
+            try:
+                svc.catalog.restore(data)
+            except ValueError as e:
+                raise HTTPException(410, str(e)) from e
+        elif kind == "moves":
+            svc.catalog.undo_moves(data)
+        elif kind == "copy":
+            files, folders = data
+            for fid in files:
+                try:
+                    await svc.delete_file(fid)
+                except NotFound:
+                    pass
+            for fid in folders:
+                try:
+                    await svc.delete_folder(fid)
+                except NotFound:
+                    pass
+        return {"ok": True}
 
     @app.delete("/api/files/{file_id}")
     async def delete_file(file_id: int):

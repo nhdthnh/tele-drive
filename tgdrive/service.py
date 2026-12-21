@@ -180,6 +180,15 @@ class DriveService:
         for fid in file_ids:
             self._drop_thumb(fid)
 
+    async def purge_trash(self, older_than: float) -> int:
+        """Xoá hẳn (cả trên Telegram) các đợt xoá đã quá thời gian hoàn tác."""
+        n, msgs, file_ids = self.catalog.purge(older_than)
+        if msgs:
+            await self.backend.delete_messages(msgs)
+        for fid in file_ids:
+            self._drop_thumb(fid)
+        return n
+
     # ---- xem trước ----------------------------------------------------
     async def read_range(self, file_id: int, start: int, end: int) -> AsyncIterator[bytes]:
         """Đọc byte [start, end] (gồm cả end) của file chưa mã hoá, trải qua nhiều phần."""

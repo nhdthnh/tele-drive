@@ -4,15 +4,18 @@ from __future__ import annotations
 import sqlite3
 import threading
 import time
+import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePath
-from typing import Callable
+from typing import Callable, Iterator
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS folders (
   id INTEGER PRIMARY KEY,
   name TEXT NOT NULL,
-  parent_id INTEGER REFERENCES folders(id)
+  parent_id INTEGER REFERENCES folders(id),
+  trash TEXT  -- mã đợt xoá: đang trong thùng rác tạm, còn hoàn tác được
 );
 CREATE TABLE IF NOT EXISTS files (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -22,7 +25,8 @@ CREATE TABLE IF NOT EXISTS files (
   sha256 TEXT NOT NULL,
   encrypted INTEGER NOT NULL,
   status TEXT NOT NULL,
-  created_at REAL NOT NULL
+  created_at REAL NOT NULL,
+  trash TEXT
 );
 CREATE TABLE IF NOT EXISTS parts (
   file_id INTEGER NOT NULL REFERENCES files(id),
@@ -33,6 +37,7 @@ CREATE TABLE IF NOT EXISTS parts (
   PRIMARY KEY (file_id, idx)
 );
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS trash_batches (id TEXT PRIMARY KEY, created REAL NOT NULL);
 """
 
 
@@ -85,6 +90,9 @@ class Catalog:
         self.on_change: Callable[[], None] | None = None
 
     def _migrate(self) -> None:
+        for table in ("folders", "files"):
+            if "trash" not in [r[1] for r in self._q(f"PRAGMA table_info({table})")]:
+                self._w(f"ALTER TABLE {table} ADD COLUMN trash TEXT")
         cols = [r[1] for r in self._q("PRAGMA table_info(parts)")]
         if "media_id" not in cols:
             self._w("ALTER TABLE parts ADD COLUMN media_id INTEGER")
@@ -103,6 +111,18 @@ class Catalog:
         with self._lock:
             cur = self._db.execute(sql, args)
         return cur
+
+    @contextmanager
+    def _tx(self) -> Iterator[None]:
+        """Gom nhiều câu lệnh thành một giao dịch: hoặc tất cả, hoặc không gì cả."""
+        with self._lock:
+            self._db.execute("BEGIN")
+            try:
+                yield
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+            self._db.execute("COMMIT")
 
     def _changed(self) -> None:
         if self.on_change:
@@ -137,10 +157,18 @@ class Catalog:
 
     def _folder_name_taken(self, name: str, parent_id: int | None, exclude: int | None = None) -> bool:
         rows = self._q(
-            "SELECT id FROM folders WHERE name=? AND parent_id IS ? AND id IS NOT ?",
+            "SELECT id FROM folders WHERE name=? AND parent_id IS ? AND id IS NOT ? AND trash IS NULL",
             (name, parent_id, exclude),
         )
         return bool(rows)
+
+    def _unique_folder_name(self, parent_id: int | None, name: str, exclude: int | None = None) -> str:
+        if not self._folder_name_taken(name, parent_id, exclude):
+            return name
+        n = 1
+        while self._folder_name_taken(f"{name} ({n})", parent_id, exclude):
+            n += 1
+        return f"{name} ({n})"
 
     def create_folder(self, name: str, parent_id: int | None) -> Folder:
         name = _clean_name(name)
@@ -202,6 +230,7 @@ class Catalog:
             for fid in file_ids:
                 msgs += self._delete_file_rows(fid)
             self._w(f"DELETE FROM folders WHERE id IN ({marks})", tuple(folder_ids))
+            msgs = self._unreferenced(msgs)
         self._changed()
         return msgs
 
@@ -209,16 +238,17 @@ class Catalog:
         if folder_id is not None:
             self.get_folder(folder_id)
         folders = [Folder(*r) for r in self._q(
-            "SELECT id, name, parent_id FROM folders WHERE parent_id IS ? ORDER BY name", (folder_id,))]
+            "SELECT id, name, parent_id FROM folders WHERE parent_id IS ? AND trash IS NULL ORDER BY name",
+            (folder_id,))]
         files = [self._file(r) for r in self._q(
-            f"SELECT {self._FCOLS} FROM files WHERE folder_id IS ? AND status='ready' ORDER BY name",
+            f"SELECT {self._FCOLS} FROM files WHERE folder_id IS ? AND status='ready' AND trash IS NULL ORDER BY name",
             (folder_id,))]
         return folders, files
 
     # ---- files ---------------------------------------------------------
     def _unique_file_name(self, folder_id: int | None, name: str, exclude: int | None = None) -> str:
         taken = {r[0] for r in self._q(
-            "SELECT name FROM files WHERE folder_id IS ? AND id IS NOT ?", (folder_id, exclude))}
+            "SELECT name FROM files WHERE folder_id IS ? AND id IS NOT ? AND trash IS NULL", (folder_id, exclude))}
         if name not in taken:
             return name
         p = PurePath(name)
@@ -272,7 +302,8 @@ class Catalog:
         self._w("UPDATE parts SET media_id=? WHERE message_id=? AND media_id IS NULL", (media_id, message_id))
 
     def folder_by_name(self, name: str, parent_id: int | None) -> Folder | None:
-        rows = self._q("SELECT id, name, parent_id FROM folders WHERE name=? AND parent_id IS ?", (name, parent_id))
+        rows = self._q("SELECT id, name, parent_id FROM folders WHERE name=? AND parent_id IS ? AND trash IS NULL",
+                       (name, parent_id))
         return Folder(*rows[0]) if rows else None
 
     def get_parts(self, file_id: int) -> list[Part]:
@@ -303,16 +334,167 @@ class Catalog:
         self._w("DELETE FROM files WHERE id=?", (file_id,))
         return msgs
 
+    def _unreferenced(self, msgs: list[int]) -> list[int]:
+        """Chỉ giữ các tin nhắn không còn bản ghi nào dùng (bản sao dùng chung tin nhắn)."""
+        return sorted({m for m in msgs if not self.message_known(m)})
+
     def delete_file(self, file_id: int) -> list[int]:
         with self._lock:
             self.get_file(file_id)
-            msgs = self._delete_file_rows(file_id)
+            msgs = self._unreferenced(self._delete_file_rows(file_id))
         self._changed()
         return msgs
 
+    # ---- sao chép ------------------------------------------------------
+    def _copy_file_row(self, file_id: int, dest: int | None) -> FileEntry:
+        f = self.get_file(file_id)
+        name = self._unique_file_name(dest, f.name)
+        now = time.time()
+        cur = self._w(
+            "INSERT INTO files(folder_id, name, size, sha256, encrypted, status, created_at) "
+            "VALUES (?, ?, ?, ?, ?, 'ready', ?)", (dest, name, f.size, f.sha256, int(f.encrypted), now))
+        self._w("INSERT INTO parts(file_id, idx, message_id, size, media_id) "
+                "SELECT ?, idx, message_id, size, media_id FROM parts WHERE file_id=?", (cur.lastrowid, file_id))
+        return self.get_file(cur.lastrowid)
+
+    def _copy_folder_tree(self, folder_id: int, dest: int | None) -> Folder:
+        src = self.get_folder(folder_id)
+        sub_folders, files = self.list_folder(folder_id)
+        name = self._unique_folder_name(dest, src.name)
+        cur = self._w("INSERT INTO folders(name, parent_id) VALUES (?, ?)", (name, dest))
+        new_id = cur.lastrowid
+        for f in files:
+            self._copy_file_row(f.id, new_id)
+        for sf in sub_folders:
+            self._copy_folder_tree(sf.id, new_id)
+        return Folder(new_id, name, dest)
+
+    def copy_file(self, file_id: int, dest: int | None) -> FileEntry:
+        """Bản sao trong danh mục, dùng chung tin nhắn trên Telegram (không tải lên lại)."""
+        with self._tx():
+            self._check_parent(dest)
+            out = self._copy_file_row(file_id, dest)
+        self._changed()
+        return out
+
+    def copy_folder(self, folder_id: int, dest: int | None) -> Folder:
+        with self._tx():
+            self._check_parent(dest)
+            if any(p.id == folder_id for p in self.folder_path(dest)):
+                raise ValueError("Không thể sao chép thư mục vào chính nó hoặc thư mục con")
+            out = self._copy_folder_tree(folder_id, dest)
+        self._changed()
+        return out
+
+    # ---- di chuyển hàng loạt ------------------------------------------
+    def move_items(self, file_ids: list[int], folder_ids: list[int], dest: int | None) -> list[tuple]:
+        """Di chuyển nhiều mục; trùng tên ở đích thì tự đổi tên. Trả dữ liệu để hoàn tác."""
+        undo: list[tuple] = []
+        with self._tx():
+            self._check_parent(dest)
+            dest_path = {p.id for p in self.folder_path(dest)}
+            for fid in folder_ids:
+                self.get_folder(fid)
+                if fid in dest_path:
+                    raise ValueError("Không thể chuyển thư mục vào chính nó hoặc thư mục con")
+            for fid in folder_ids:
+                f = self.get_folder(fid)
+                if f.parent_id == dest:
+                    continue
+                name = self._unique_folder_name(dest, f.name, exclude=fid)
+                self._w("UPDATE folders SET parent_id=?, name=? WHERE id=?", (dest, name, fid))
+                undo.append(("folder", fid, f.parent_id, f.name))
+            for fid in file_ids:
+                f = self.get_file(fid)
+                if f.folder_id == dest:
+                    continue
+                name = self._unique_file_name(dest, f.name, exclude=fid)
+                self._w("UPDATE files SET folder_id=?, name=? WHERE id=?", (dest, name, fid))
+                undo.append(("file", fid, f.folder_id, f.name))
+        self._changed()
+        return undo
+
+    def undo_moves(self, undo: list[tuple]) -> None:
+        with self._tx():
+            for kind, item_id, parent, name in reversed(undo):
+                if kind == "folder":
+                    if not self._q("SELECT 1 FROM folders WHERE id=?", (item_id,)):
+                        continue
+                    name = self._unique_folder_name(parent, name, exclude=item_id)
+                    self._w("UPDATE folders SET parent_id=?, name=? WHERE id=?", (parent, name, item_id))
+                else:
+                    if not self.file_exists(item_id):
+                        continue
+                    name = self._unique_file_name(parent, name, exclude=item_id)
+                    self._w("UPDATE files SET folder_id=?, name=? WHERE id=?", (parent, name, item_id))
+        self._changed()
+
+    # ---- thùng rác tạm -------------------------------------------------
+    def trash(self, file_ids: list[int], folder_ids: list[int]) -> str:
+        """Ẩn các mục (cả cây thư mục) vào một đợt xoá; xoá thật bằng purge, hoàn tác bằng restore."""
+        batch = uuid.uuid4().hex
+        with self._tx():
+            for fid in folder_ids:
+                self.get_folder(fid)
+                for sub in self._subtree(fid):
+                    self._w("UPDATE folders SET trash=? WHERE id=? AND trash IS NULL", (batch, sub))
+                    self._w("UPDATE files SET trash=? WHERE folder_id=? AND trash IS NULL", (batch, sub))
+            for fid in file_ids:
+                self.get_file(fid)
+                self._w("UPDATE files SET trash=? WHERE id=? AND trash IS NULL", (batch, fid))
+            self._w("INSERT INTO trash_batches(id, created) VALUES (?, ?)", (batch, time.time()))
+        self._changed()
+        return batch
+
+    def restore(self, batch: str) -> None:
+        if not self._q("SELECT 1 FROM trash_batches WHERE id=?", (batch,)):
+            raise ValueError("Đã hết thời gian hoàn tác")
+        with self._tx():
+            in_batch = {r[0] for r in self._q("SELECT id FROM folders WHERE trash=?", (batch,))}
+            top_folders = [Folder(*r) for r in self._q(
+                "SELECT id, name, parent_id FROM folders WHERE trash=?", (batch,)) if r[2] not in in_batch]
+            top_files = [self._file(r) for r in self._q(
+                f"SELECT {self._FCOLS} FROM files WHERE trash=?", (batch,)) if r[1] not in in_batch]
+            self._w("UPDATE folders SET trash=NULL WHERE trash=?", (batch,))
+            self._w("UPDATE files SET trash=NULL WHERE trash=?", (batch,))
+            self._w("DELETE FROM trash_batches WHERE id=?", (batch,))
+            for f in top_folders:  # tên có thể đã bị mục mới chiếm trong lúc chờ
+                name = self._unique_folder_name(f.parent_id, f.name, exclude=f.id)
+                self._w("UPDATE folders SET name=? WHERE id=?", (name, f.id))
+            for f in top_files:
+                name = self._unique_file_name(f.folder_id, f.name, exclude=f.id)
+                self._w("UPDATE files SET name=? WHERE id=?", (name, f.id))
+        self._changed()
+
+    def purge(self, older_than: float) -> tuple[int, list[int], list[int]]:
+        """Xoá hẳn các đợt xoá cũ hơn older_than giây.
+        Trả (số đợt, message_id cần xoá trên Telegram, file_id đã xoá)."""
+        cutoff = time.time() - older_than
+        batches = [r[0] for r in self._q("SELECT id FROM trash_batches WHERE created <= ?", (cutoff,))]
+        if not batches:
+            return 0, [], []
+        msgs: list[int] = []
+        file_ids: list[int] = []
+        with self._tx():
+            for b in batches:
+                folder_ids = [r[0] for r in self._q("SELECT id FROM folders WHERE trash=?", (b,))]
+                ids = [r[0] for r in self._q("SELECT id FROM files WHERE trash=?", (b,))]
+                if folder_ids:  # cả file lọt vào thư mục đã xoá (ví dụ đang tải lên lúc xoá)
+                    marks = ",".join("?" * len(folder_ids))
+                    ids += [r[0] for r in self._q(
+                        f"SELECT id FROM files WHERE folder_id IN ({marks}) AND trash IS NULL", tuple(folder_ids))]
+                for fid in ids:
+                    msgs += self._delete_file_rows(fid)
+                file_ids += ids
+                self._w("DELETE FROM folders WHERE trash=?", (b,))
+                self._w("DELETE FROM trash_batches WHERE id=?", (b,))
+            msgs = self._unreferenced(msgs)
+        self._changed()
+        return len(batches), msgs, file_ids
+
     def search(self, q: str) -> list[FileEntry]:
         needle = q.casefold().strip()
-        rows = self._q(f"SELECT {self._FCOLS} FROM files WHERE status='ready' ORDER BY name")
+        rows = self._q(f"SELECT {self._FCOLS} FROM files WHERE status='ready' AND trash IS NULL ORDER BY name")
         return [self._file(r) for r in rows if needle and needle in r[2].casefold()]
 
     def stale_uploads(self) -> list[FileEntry]:

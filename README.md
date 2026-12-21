@@ -10,6 +10,18 @@ Dùng tài khoản Telegram của bạn làm kho lưu trữ cloud cá nhân. Ý 
 - Có thể **mã hoá** từng file bằng mật khẩu (AES-256-GCM, khoá sinh bằng scrypt) trước khi gửi lên Telegram.
 - Danh mục file (SQLite) tự được **sao lưu lên kênh**. Sang máy mới chỉ cần đăng nhập là khôi phục được.
 
+## Chọn nhiều file, sao chép / cắt / xoá hàng loạt
+
+- **Bấm** một mục để chọn, **bấm đúp** để mở. **Ctrl + bấm** thêm/bỏ từng mục, **Shift + bấm** chọn cả dải,
+  **kéo chuột trên vùng trống** để quét khung chọn (giữ Ctrl để cộng thêm). Điện thoại: nhấn giữ để chọn.
+- Thanh thao tác hiện khi có mục được chọn: Sao chép, Cắt, Dán, Di chuyển tới…, Tải về, Xoá.
+- Phím tắt: `Ctrl+A` chọn hết, `Ctrl+C` / `Ctrl+X` rồi mở thư mục đích và `Ctrl+V`, `Delete` xoá,
+  `F2` đổi tên, `Enter` mở, `Esc` bỏ chọn, `Ctrl+Z` hoàn tác.
+- **Sao chép** không tải lên lại: bản sao dùng chung dữ liệu trên Telegram, không tốn thêm dung lượng.
+  Dữ liệu trên Telegram chỉ bị xoá khi không còn bản nào dùng tới.
+- **Hoàn tác trong 10 giây** cho xoá, di chuyển, dán, đổi tên. File bị xoá chỉ thực sự xoá khỏi Telegram
+  sau 10 giây; nếu tắt app trong lúc đó thì lần mở sau sẽ xoá nốt.
+
 ## Xem trước
 
 - Nút **▦ Lưới / ☰ Danh sách** đổi kiểu hiển thị. Chế độ lưới có ảnh thu nhỏ cho ảnh và video

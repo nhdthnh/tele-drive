@@ -61,6 +61,16 @@
         <input id="file-input" type="file" multiple hidden>
       </div>
     </div>
+    <div id="selbar" class="selbar" hidden>
+      <span id="sel-count"></span>
+      <button id="sel-copy" title="Sao chép (Ctrl+C)">⧉ Sao chép</button>
+      <button id="sel-cut" title="Cắt (Ctrl+X)">✂ Cắt</button>
+      <button id="sel-paste" title="Dán vào thư mục đang mở (Ctrl+V)">📋 Dán</button>
+      <button id="sel-move" title="Di chuyển tới thư mục…">📂 Di chuyển tới…</button>
+      <button id="sel-download" title="Tải về các file đã chọn">⬇ Tải về</button>
+      <button id="sel-delete" class="danger" title="Xoá (Delete)">🗑 Xoá</button>
+      <button id="sel-clear" class="link" title="Bỏ chọn (Esc)">✕</button>
+    </div>
     <div id="dropzone" class="dropzone">
       <table class="files">
         <thead><tr><th>Tên</th><th class="num">Kích thước</th><th>Ngày</th><th></th></tr></thead>
@@ -109,7 +119,13 @@
   </div>
 
   <div id="toast" class="toast" hidden></div>
+  <div id="undo-toast" class="undo-toast" hidden>
+    <span id="undo-msg"></span>
+    <button id="undo-btn" class="link">Hoàn tác</button>
+    <span id="undo-left" class="muted"></span>
+  </div>
   <script src="app.js"></script>
   <script src="viewer.js"></script>
+  <script src="select.js"></script>
 </body>
 </html>

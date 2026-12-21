@@ -191,7 +191,7 @@ function renderCrumbs(path, searching = false) {
   }
 }
 
-function openFolder(id) { state.folderId = id; refresh(); }
+function openFolder(id) { state.folderId = id; clearSelection(); refresh(); }
 
 // ---------- loại file ----------
 const KINDS = {
@@ -256,36 +256,37 @@ function renderRows(folders, files) {
   const tiles = $("#grid"); tiles.replaceChildren();
   if (grid) {
     for (const f of folders) {
-      tiles.append(el("div", { class: "tile", title: f.name, onclick: () => openFolder(f.id) },
+      tiles.append(decorateItem(el("div", { class: "tile", title: f.name },
         el("div", { class: "thumb" }, el("span", { class: "big-icon" }, "📁")),
         el("div", { class: "tname" }, f.name),
-        el("div", { class: "tops" }, ...folderOps(f))));
+        el("div", { class: "tops" }, ...folderOps(f))), "folder", f));
     }
     for (const f of files) {
-      tiles.append(el("div", { class: "tile", title: `${f.name} · ${fmtSize(f.size)}`, onclick: () => openViewer(f) },
+      tiles.append(decorateItem(el("div", { class: "tile", title: `${f.name} · ${fmtSize(f.size)}` },
         thumbBox(f),
         el("div", { class: "tname" }, f.name),
-        el("div", { class: "tops" }, ...fileOps(f))));
+        el("div", { class: "tops" }, ...fileOps(f))), "file", f));
     }
   } else {
     for (const f of folders) {
-      rows.append(el("tr", {},
+      rows.append(decorateItem(el("tr", {},
         el("td", {}, el("div", { class: "name" }, el("span", { class: "icon" }, "📁"),
           el("a", { href: "#", onclick: (e) => { e.preventDefault(); openFolder(f.id); } }, f.name))),
         el("td", { class: "num" }, "—"), el("td", { class: "date" }, ""),
-        el("td", { class: "ops" }, ...folderOps(f))));
+        el("td", { class: "ops" }, ...folderOps(f))), "folder", f));
     }
     for (const f of files) {
       const name = el("div", { class: "name" }, el("span", { class: "icon" }, fileIcon(f.name)),
         el("a", { href: "#", title: "Xem", onclick: (e) => { e.preventDefault(); openViewer(f); } }, f.name));
       if (f.encrypted) name.append(el("span", { class: "lock", title: "Đã mã hoá" }, "🔒"));
-      rows.append(el("tr", {},
+      rows.append(decorateItem(el("tr", {},
         el("td", {}, name),
         el("td", { class: "num" }, fmtSize(f.size)),
         el("td", { class: "date" }, fmtDate(f.created_at)),
-        el("td", { class: "ops" }, ...fileOps(f))));
+        el("td", { class: "ops" }, ...fileOps(f))), "file", f));
     }
   }
+  afterRender();
   $("#empty").hidden = folders.length + files.length > 0;
   $("#empty").textContent = state.searching ? "Không tìm thấy file nào." : "Thư mục trống. Kéo thả file vào đây để tải lên.";
 }
@@ -309,38 +310,18 @@ $("#btn-newfolder").addEventListener("click", async () => {
 
 async function renameFolder(f) {
   const name = await askText("Đổi tên thư mục", "Tên mới", f.name);
-  if (name && name !== f.name) run(() => api("PATCH", `/api/folders/${f.id}`, { name }));
+  if (name && name !== f.name) undoable(() => api("PATCH", `/api/folders/${f.id}`, { name }), `Đã đổi tên “${f.name}”`);
 }
 async function renameFile(f) {
   const name = await askText("Đổi tên file", "Tên mới", f.name);
-  if (name && name !== f.name) run(() => api("PATCH", `/api/files/${f.id}`, { name }));
+  if (name && name !== f.name) undoable(() => api("PATCH", `/api/files/${f.id}`, { name }), `Đã đổi tên “${f.name}”`);
 }
 
 async function moveItem(kind, item) {
-  let folders;
-  try { folders = await api("GET", "/api/folders/all"); } catch (e) { return toast(e.message, true); }
-  const select = el("select", {}, el("option", { value: "" }, "🏠 Drive (thư mục gốc)"));
-  for (const f of folders) {
-    if (kind === "folder" && (f.id === item.id)) continue;
-    select.append(el("option", { value: String(f.id) }, f.path));
-  }
-  const ok = await dialog({ title: `Di chuyển “${item.name}”`, body: [el("label", {}, "Tới thư mục", select)], okText: "Di chuyển" });
-  if (!ok) return;
-  const target = select.value === "" ? null : Number(select.value);
-  if (kind === "folder") run(() => api("PATCH", `/api/folders/${item.id}`, { parent_id: target, move: true }), "Đã di chuyển");
-  else run(() => api("PATCH", `/api/files/${item.id}`, { folder_id: target, move: true }), "Đã di chuyển");
+  moveItemsTo(kind === "file" ? [item.id] : [], kind === "folder" ? [item.id] : [], `“${item.name}”`);
 }
-
-async function deleteFolder(f) {
-  const ok = await dialog({ title: "Xoá thư mục?", okText: "Xoá", danger: true,
-    body: [el("p", {}, `Xoá “${f.name}” cùng mọi file bên trong, cả trên Telegram. Không thể hoàn tác.`)] });
-  if (ok) run(() => api("DELETE", `/api/folders/${f.id}`), "Đã xoá");
-}
-async function deleteFile(f) {
-  const ok = await dialog({ title: "Xoá file?", okText: "Xoá", danger: true,
-    body: [el("p", {}, `Xoá “${f.name}” khỏi Telegram. Không thể hoàn tác.`)] });
-  if (ok) run(() => api("DELETE", `/api/files/${f.id}`), "Đã xoá");
-}
+function deleteFolder(f) { deleteItems([], [f.id], `“${f.name}”`); }
+function deleteFile(f) { deleteItems([f.id], [], `“${f.name}”`); }
 
 async function download(f) {
   let password = null;
