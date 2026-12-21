@@ -140,3 +140,87 @@ async def test_backup_replaces_previous_and_restores(env):
 
 async def test_restore_without_backup(tmp_path):
     assert await restore_catalog_if_missing(FakeBackend(), tmp_path / "c.db") is False
+
+
+# ---- các lỗi từ review cuối ----
+import asyncio
+import time
+
+from tgdrive.service import UploadCancelled
+
+
+async def test_delete_folder_during_upload_leaves_no_orphans(env):
+    """I1: xoá thư mục khi file bên trong đang tải lên."""
+    cat, be, svc, tmp = env
+    folder = cat.create_folder("A", None)
+
+    def delete_after_first():
+        if be.uploads == 1:
+            for mid in cat.delete_folder(folder.id):
+                be.messages.pop(mid, None)
+
+    be.after_upload = delete_after_first
+    with pytest.raises(UploadCancelled):
+        await svc.upload(_src(tmp, b"q" * 45), folder.id, "big", None)
+    assert be.messages == {}
+    assert cat._q("SELECT count(*) FROM parts") == [(0,)]
+
+
+async def test_hashing_does_not_block_event_loop(env, monkeypatch):
+    """I2: băm/mã hoá file lớn phải chạy ngoài event loop."""
+    cat, be, svc, tmp = env
+    real = chunking.sha256_file
+
+    def slow_sha(p):
+        time.sleep(0.3)
+        return real(p)
+
+    monkeypatch.setattr(chunking, "sha256_file", slow_sha)
+    ticks = 0
+
+    async def ticker():
+        nonlocal ticks
+        while True:
+            await asyncio.sleep(0.01)
+            ticks += 1
+
+    t = asyncio.create_task(ticker())
+    await svc.upload(_src(tmp, b"a" * 5), None, "a", None)
+    t.cancel()
+    assert ticks >= 10
+
+
+async def test_sent_but_unrecorded_message_is_cleaned(env):
+    """I3: Telegram nhận tin nhắn nhưng app không kịp ghi message_id."""
+    cat, be, svc, tmp = env
+    be.lose_ack_after = 1
+    with pytest.raises(ConnectionError):
+        await svc.upload(_src(tmp, b"w" * 25), None, "a", None)
+    assert be.messages == {}
+
+
+async def test_crash_after_send_before_record_cleanup(env):
+    cat, be, svc, tmp = env
+    f = cat.create_file(None, "x", 10, "x", False)
+    await be.upload_part(_src(tmp, b"z" * 10), 0, 10, "x", f"#tgdrive-file {f.id}/0")
+    await svc.cleanup_stale()
+    assert be.messages == {}
+
+
+async def test_file_ids_not_reused(env):
+    cat, be, svc, tmp = env
+    a = await svc.upload(_src(tmp, b"1"), None, "a", None)
+    await svc.delete_file(a.id)
+    b = await svc.upload(_src(tmp, b"2"), None, "b", None)
+    assert b.id != a.id
+
+
+async def test_wrong_password_detected_before_full_download(env):
+    """I4: sai mật khẩu phải được phát hiện mà không tải hết các phần."""
+    cat, be, svc, tmp = env
+    entry = await svc.upload(_src(tmp, b"s" * 25), None, "a", "pw")
+    assert len(cat.get_parts(entry.id)) > 3
+    be.downloads = 0
+    with pytest.raises(WrongPassword):
+        await svc.download(entry.id, tmp / "out", "sai")
+    assert be.downloads == 0

@@ -1,6 +1,7 @@
 """Điều phối: danh mục + cắt file + mã hoá + backend lưu trữ."""
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import uuid
@@ -8,13 +9,17 @@ from pathlib import Path
 
 from . import chunking
 from .backend import Progress, StorageBackend
-from .catalog import Catalog, FileEntry
-from .crypto import WrongPassword, decrypt_file, encrypt_file
+from .catalog import Catalog, FileEntry, NotFound
+from .crypto import WrongPassword, check_password, decrypt_file, encrypt_file, head_size
 
 log = logging.getLogger(__name__)
 
 CATALOG_CAPTION = "#tgdrive-catalog"
 FILE_CAPTION = "#tgdrive-file"
+
+
+class UploadCancelled(Exception):
+    """File (hoặc thư mục chứa nó) đã bị xoá trong lúc đang tải lên."""
 
 
 class IntegrityError(Exception):
@@ -36,12 +41,13 @@ class DriveService:
                      progress: Progress | None = None) -> FileEntry:
         src = Path(src)
         size = src.stat().st_size
-        sha = chunking.sha256_file(src)
+        # Băm / mã hoá chạy trong thread để không chặn server và kết nối Telegram.
+        sha = await asyncio.to_thread(chunking.sha256_file, src)
         enc: Path | None = None
         try:
             if password:
                 enc = self._tmp()
-                encrypt_file(src, enc, password)
+                await asyncio.to_thread(encrypt_file, src, enc, password)
             payload = enc or src
             total = payload.stat().st_size
             entry = self.catalog.create_file(folder_id, name, size, sha, bool(password))
@@ -53,13 +59,21 @@ class DriveService:
                     if len(parts) > 1:
                         fname += f".part{idx + 1:03d}"
                     cb = (lambda d, _t, base=done: progress(base + d, total)) if progress else None
+                    if not self.catalog.file_exists(entry.id):
+                        raise UploadCancelled("Đã huỷ vì file hoặc thư mục bị xoá")
                     mid = await self.backend.upload_part(
                         payload, off, length, fname, f"{FILE_CAPTION} {entry.id}/{idx}", cb)
-                    self.catalog.add_part(entry.id, idx, mid, length)
+                    try:
+                        self.catalog.add_part(entry.id, idx, mid, length)
+                    except NotFound:
+                        await self.backend.delete_messages([mid])
+                        raise UploadCancelled("Đã huỷ vì file hoặc thư mục bị xoá") from None
                     done += length
             except BaseException:
                 await self._discard(entry.id)
                 raise
+            if not self.catalog.file_exists(entry.id):
+                raise UploadCancelled("Đã huỷ vì file hoặc thư mục bị xoá")
             self.catalog.mark_ready(entry.id)
             if progress:
                 progress(total, total)
@@ -72,9 +86,12 @@ class DriveService:
         """Bỏ một file chưa hoàn tất. Nếu xoá trên Telegram thất bại, bản ghi
         'uploading' vẫn còn để cleanup_stale thử lại lần sau."""
         try:
-            msgs = [p.message_id for p in self.catalog.get_parts(file_id)]
-            await self.backend.delete_messages(msgs)
-            self.catalog.delete_file(file_id)
+            msgs = {p.message_id for p in self.catalog.get_parts(file_id)}
+            # cả những tin nhắn đã tới Telegram nhưng app chưa kịp ghi lại
+            msgs.update(await self.backend.find_by_caption_prefix(f"{FILE_CAPTION} {file_id}/"))
+            await self.backend.delete_messages(sorted(msgs))
+            if self.catalog.file_exists(file_id):
+                self.catalog.delete_file(file_id)
         except Exception:  # noqa: BLE001
             log.warning("Không dọn được file dở dang %s, sẽ thử lại khi khởi động", file_id, exc_info=True)
 
@@ -91,6 +108,9 @@ class DriveService:
             raise WrongPassword("File này được mã hoá, cần mật khẩu")
         parts = self.catalog.get_parts(file_id)
         total = sum(p.size for p in parts)
+        if entry.encrypted:
+            head = await self._read_prefix(parts, head_size(total))
+            await asyncio.to_thread(check_password, head, total, password or "")
         raw, plain = self._tmp(), self._tmp()
         try:
             raw.touch()
@@ -102,16 +122,24 @@ class DriveService:
             if raw.stat().st_size != total:
                 raise IntegrityError("Kích thước tải về không khớp")
             if entry.encrypted:
-                decrypt_file(raw, plain, password or "")
+                await asyncio.to_thread(decrypt_file, raw, plain, password or "")
             else:
                 os.replace(raw, plain)
-            if chunking.sha256_file(plain) != entry.sha256:
+            if await asyncio.to_thread(chunking.sha256_file, plain) != entry.sha256:
                 raise IntegrityError("Dữ liệu tải về bị hỏng (SHA-256 không khớp)")
             dest.parent.mkdir(parents=True, exist_ok=True)
             os.replace(plain, dest)
         finally:
             raw.unlink(missing_ok=True)
             plain.unlink(missing_ok=True)
+
+    async def _read_prefix(self, parts: list, n: int) -> bytes:
+        buf = b""
+        for p in parts:
+            if len(buf) >= n:
+                break
+            buf += await self.backend.read_head(p.message_id, n - len(buf))
+        return buf
 
     # ---- delete --------------------------------------------------------
     async def delete_file(self, file_id: int) -> None:

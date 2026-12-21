@@ -17,4 +17,10 @@ class StorageBackend(Protocol):
 
     async def delete_messages(self, ids: list[int]) -> None: ...
 
+    async def read_head(self, message_id: int, n: int) -> bytes:
+        """Đọc tối đa n byte đầu của file trong tin nhắn."""
+
+    async def find_by_caption_prefix(self, prefix: str) -> list[int]:
+        """message_id của mọi tin nhắn có caption bắt đầu bằng prefix."""
+
     async def find_latest_by_caption(self, caption: str) -> int | None: ...

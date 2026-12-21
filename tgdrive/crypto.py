@@ -48,6 +48,24 @@ def encrypt_file(src: Path, dst: Path, password: str) -> None:
             cur, counter = nxt, counter + 1
 
 
+def head_size(total: int) -> int:
+    """Số byte đầu của file mã hoá (kích thước total) cần để kiểm tra mật khẩu."""
+    return min(total, HEADER + BLOCK + TAG)
+
+
+def check_password(head: bytes, total: int, password: str) -> None:
+    """Kiểm tra mật khẩu bằng header + khối đầu tiên, không cần tải cả file."""
+    if len(head) < min(total, HEADER + TAG) or not head.startswith(MAGIC):
+        raise WrongPassword("Không phải file mã hoá hợp lệ")
+    salt, prefix = head[5:21], head[21:29]
+    first = head[HEADER:HEADER + BLOCK + TAG]
+    last = HEADER + len(first) >= total
+    try:
+        AESGCM(_key(password, salt)).decrypt(_nonce(prefix, 0), first, b"last" if last else b"more")
+    except InvalidTag as e:
+        raise WrongPassword("Sai mật khẩu") from e
+
+
 def decrypt_file(src: Path, dst: Path, password: str) -> None:
     dst = Path(dst)
     tmp = dst.with_name(dst.name + ".part")

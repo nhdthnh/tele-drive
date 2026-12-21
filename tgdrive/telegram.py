@@ -108,6 +108,33 @@ class TelethonBackend:
                 await self.client.download_media(msg, file=f, progress_callback=progress)
         await retry(op)
 
+    async def read_head(self, message_id: int, n: int) -> bytes:
+        msg = await retry(lambda: self.client.get_messages(self.channel, ids=message_id))
+        if msg is None or msg.document is None:
+            raise FileNotFoundError(f"Tin nhắn {message_id} không còn trên Telegram")
+
+        async def op() -> bytes:
+            buf = bytearray()
+            async for chunk in self.client.iter_download(msg.document, request_size=512 * 1024):
+                buf += chunk
+                if len(buf) >= n:
+                    break
+            return bytes(buf[:n])
+        return await retry(op)
+
+    async def find_by_caption_prefix(self, prefix: str) -> list[int]:
+        async def op() -> list[int]:
+            found = set()
+            async for m in self.client.iter_messages(self.channel, search=prefix, limit=200):
+                if (m.message or "").startswith(prefix):
+                    found.add(m.id)
+            # dự phòng nếu tìm kiếm của Telegram chưa kịp đánh chỉ mục tin nhắn mới
+            async for m in self.client.iter_messages(self.channel, limit=200):
+                if (m.message or "").startswith(prefix):
+                    found.add(m.id)
+            return sorted(found)
+        return await retry(op)
+
     async def delete_messages(self, ids: list[int]) -> None:
         if ids:
             await retry(lambda: self.client.delete_messages(self.channel, ids))

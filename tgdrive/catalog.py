@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS folders (
   parent_id INTEGER REFERENCES folders(id)
 );
 CREATE TABLE IF NOT EXISTS files (
-  id INTEGER PRIMARY KEY,
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
   folder_id INTEGER REFERENCES folders(id),
   name TEXT NOT NULL,
   size INTEGER NOT NULL,
@@ -227,8 +227,15 @@ class Catalog:
             )
         return FileEntry(cur.lastrowid, folder_id, name, size, sha256, encrypted, "uploading", now)
 
+    def file_exists(self, file_id: int) -> bool:
+        return bool(self._q("SELECT 1 FROM files WHERE id=?", (file_id,)))
+
     def add_part(self, file_id: int, idx: int, message_id: int, size: int) -> None:
-        self._w("INSERT INTO parts(file_id, idx, message_id, size) VALUES (?, ?, ?, ?)",
+        """Ghi một phần đã gửi; raise NotFound nếu file đã bị xoá trong lúc tải lên."""
+        with self._lock:
+            if not self.file_exists(file_id):
+                raise NotFound(file_id)
+            self._w("INSERT INTO parts(file_id, idx, message_id, size) VALUES (?, ?, ?, ?)",
                 (file_id, idx, message_id, size))
 
     def mark_ready(self, file_id: int) -> None:

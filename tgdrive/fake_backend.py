@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 from .backend import Progress
 
@@ -19,7 +20,10 @@ class FakeBackend:
         self.messages: dict[int, FakeMessage] = {}
         self._next = 1
         self.fail_after: int | None = None
+        self.lose_ack_after: int | None = None  # lưu tin nhắn nhưng báo lỗi mạng
+        self.after_upload: Callable[[], None] | None = None
         self.uploads = 0
+        self.downloads = 0
 
     async def upload_part(self, path: Path, offset: int, length: int, filename: str,
                           caption: str = "", progress: Progress | None = None) -> int:
@@ -33,12 +37,17 @@ class FakeBackend:
         self._next += 1
         self.messages[mid] = FakeMessage(data, filename, caption)
         self.uploads += 1
+        if self.after_upload:
+            self.after_upload()
+        if self.lose_ack_after is not None and self.uploads > self.lose_ack_after:
+            raise ConnectionError("giả lập mất kết nối sau khi gửi")
         if progress:
             progress(length, length)
         return mid
 
     async def download_part(self, message_id: int, dest: Path, progress: Progress | None = None) -> None:
         msg = self.messages[message_id]
+        self.downloads += 1
         with open(dest, "ab") as f:
             f.write(msg.data)
         if progress:
@@ -47,6 +56,12 @@ class FakeBackend:
     async def delete_messages(self, ids: list[int]) -> None:
         for i in ids:
             self.messages.pop(i, None)
+
+    async def read_head(self, message_id: int, n: int) -> bytes:
+        return self.messages[message_id].data[:n]
+
+    async def find_by_caption_prefix(self, prefix: str) -> list[int]:
+        return [i for i, m in self.messages.items() if m.caption.startswith(prefix)]
 
     async def find_latest_by_caption(self, caption: str) -> int | None:
         ids = [i for i, m in self.messages.items() if m.caption == caption]

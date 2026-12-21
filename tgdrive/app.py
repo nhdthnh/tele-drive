@@ -22,7 +22,7 @@ from . import config
 from .catalog import Catalog, NotFound
 from .crypto import WrongPassword
 from .jobs import Job, JobManager
-from .service import DriveService, IntegrityError, restore_catalog_if_missing
+from .service import DriveService, IntegrityError, UploadCancelled, restore_catalog_if_missing
 
 log = logging.getLogger(__name__)
 STATIC_DIR = Path(__file__).parent / "static"
@@ -38,6 +38,10 @@ def _default_session_factory(api_id: int, api_hash: str, session_path: Path) -> 
 def _describe_error(e: BaseException) -> str:
     if isinstance(e, WrongPassword):
         return "Sai mật khẩu"
+    if isinstance(e, UploadCancelled):
+        return str(e)
+    if isinstance(e, NotFound):
+        return "Không tìm thấy file hoặc thư mục"
     if isinstance(e, IntegrityError):
         return "Dữ liệu trên Telegram bị hỏng hoặc thiếu"
     return str(e) or e.__class__.__name__
@@ -326,11 +330,12 @@ def create_app(data_dir: Path | None = None, env_file: Path | None = None,
             svc.catalog.get_folder(folder_id)
         name = Path(file.filename or "file").name
         tmp = rt.tmp_dir / f"up_{secrets.token_hex(8)}"
-        size = 0
-        with open(tmp, "wb") as out:
-            while chunk := await file.read(1024 * 1024):
-                out.write(chunk)
-                size += len(chunk)
+
+        def copy() -> int:
+            with open(tmp, "wb") as out:
+                shutil.copyfileobj(file.file, out, 1024 * 1024)
+                return out.tell()
+        size = await asyncio.to_thread(copy)
 
         async def work(job: Job) -> None:
             def progress(done: int, total: int) -> None:
