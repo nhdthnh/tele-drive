@@ -224,3 +224,20 @@ async def test_encrypted_inline_preview_token_reusable(make_client):
         assert r2.content == b"secret video"
         assert (await c.delete(f"/api/downloads/{job['token']}")).status_code == 200
         assert (await c.get(url)).status_code == 404
+
+
+async def test_sync_after_moving_imported_file_no_duplicate(make_client):
+    """Đồng bộ -> chuyển file sang thư mục khác (và đổi tên) -> đồng bộ lại: không bị nhân đôi."""
+    async with make_client() as c:
+        await c.get("/api/list")
+        backend = c.app.state.rt.session.backend
+        backend.add_external(b"video", "Video.mkv")
+        assert (await c.post("/api/sync")).json() == {"imported": 1}
+        fid = (await c.get("/api/search", params={"q": "Video"})).json()[0]["id"]
+        other = (await c.post("/api/folders", json={"name": "Phim", "parent_id": None})).json()
+        await c.patch(f"/api/files/{fid}", json={"folder_id": other["id"], "name": "Phim hay.mkv"})
+        assert (await c.post("/api/sync")).json() == {"imported": 0}
+        c.app.state.rt.catalog.set_meta("sync_last_id", "0")  # kể cả khi quét lại toàn bộ kênh
+        assert (await c.post("/api/sync")).json() == {"imported": 0}
+        assert (await c.get("/api/search", params={"q": "Video"})).json() == []
+        assert [f["name"] for f in (await c.get("/api/search", params={"q": "mkv"})).json()] == ["Phim hay.mkv"]
