@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import logging
 import os
+import socket
+import sys
 import threading
 import webbrowser
 
@@ -14,8 +16,19 @@ from .app import create_app
 HOST, PORT = "127.0.0.1", int(os.environ.get("TGDRIVE_PORT", "8765"))
 
 
+def port_in_use(host: str, port: int) -> bool:
+    with socket.socket() as s:
+        s.settimeout(0.5)
+        return s.connect_ex((host, port)) == 0
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    # Kiểm tra trước khi khởi tạo: bản thứ hai không được đụng vào data/tmp của bản đang chạy.
+    if port_in_use(HOST, PORT):
+        print(f"TGDrive đang chạy sẵn ở http://{HOST}:{PORT} (có thể là bản cũ ở một cửa sổ Terminal khác).\n"
+              "Hãy tắt bản đó (Ctrl+C trong cửa sổ của nó) rồi chạy lại.", file=sys.stderr)
+        sys.exit(1)
     if os.environ.get("TGDRIVE_FAKE") == "1":
         from .fake_backend import FakeSession
         data = config.DATA_DIR / "fake"
