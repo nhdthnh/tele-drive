@@ -16,6 +16,8 @@ log = logging.getLogger(__name__)
 
 CATALOG_CAPTION = "#tgdrive-catalog"
 FILE_CAPTION = "#tgdrive-file"
+OWN_CAPTION_PREFIX = "#tgdrive-"
+IMPORT_FOLDER = "Từ Telegram"
 
 
 class UploadCancelled(Exception):
@@ -125,7 +127,8 @@ class DriveService:
                 await asyncio.to_thread(decrypt_file, raw, plain, password or "")
             else:
                 os.replace(raw, plain)
-            if await asyncio.to_thread(chunking.sha256_file, plain) != entry.sha256:
+            # File nhập từ Telegram không có mã băm gốc (sha256 rỗng) nên không kiểm tra được.
+            if entry.sha256 and await asyncio.to_thread(chunking.sha256_file, plain) != entry.sha256:
                 raise IntegrityError("Dữ liệu tải về bị hỏng (SHA-256 không khớp)")
             dest.parent.mkdir(parents=True, exist_ok=True)
             os.replace(plain, dest)
@@ -147,6 +150,29 @@ class DriveService:
 
     async def delete_folder(self, folder_id: int) -> None:
         await self.backend.delete_messages(self.catalog.delete_folder(folder_id))
+
+    # ---- đồng bộ file gửi thẳng vào kênh ----------------------------
+    async def sync_from_channel(self) -> int:
+        """Thêm vào danh mục các file được gửi thẳng vào kênh (không qua app).
+        Trả về số file mới."""
+        last = int(self.catalog.get_meta("sync_last_id") or 0)
+        remote = await self.backend.list_files(last)
+        imported = 0
+        folder_id: int | None = None
+        for r in remote:
+            last = max(last, r.message_id)
+            if r.caption.startswith(OWN_CAPTION_PREFIX) or self.catalog.message_known(r.message_id):
+                continue
+            if folder_id is None:
+                folder = self.catalog.folder_by_name(IMPORT_FOLDER, None) or self.catalog.create_folder(IMPORT_FOLDER, None)
+                folder_id = folder.id
+            name = r.name or f"telegram_{r.message_id}{r.ext}"
+            entry = self.catalog.create_file(folder_id, name, r.size, "", False)
+            self.catalog.add_part(entry.id, 0, r.message_id, r.size)
+            self.catalog.mark_ready(entry.id)
+            imported += 1
+        self.catalog.set_meta("sync_last_id", str(last), notify=imported > 0)
+        return imported
 
     # ---- catalog backup ------------------------------------------------
     async def backup_catalog(self) -> int:

@@ -53,6 +53,7 @@ class Runtime:
     env_file: Path
     session_factory: Callable[..., Any]
     backup_delay: float
+    sync_interval: float = 60.0
     session: Any = None
     catalog: Catalog | None = None
     service: DriveService | None = None
@@ -60,6 +61,8 @@ class Runtime:
     downloads: dict[str, tuple[Path, str, float]] = field(default_factory=dict)
     backup_event: asyncio.Event | None = None
     backup_task: asyncio.Task | None = None
+    sync_task: asyncio.Task | None = None
+    sync_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     ready_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
     @property
@@ -107,7 +110,25 @@ class Runtime:
             catalog.on_change = lambda: loop.call_soon_threadsafe(self.backup_event.set)
             self.backup_task = asyncio.create_task(self._backup_loop())
             self.catalog, self.service = catalog, service
+            if self.sync_interval > 0:
+                self.sync_task = asyncio.create_task(self._sync_loop())
             return service
+
+    async def sync(self) -> int:
+        """Đồng bộ file gửi thẳng vào kênh; một lần một lượt."""
+        service = await self.ensure_ready()
+        async with self.sync_lock:
+            return await service.sync_from_channel()
+
+    async def _sync_loop(self) -> None:
+        while True:
+            try:
+                n = await self.sync()
+                if n:
+                    log.info("Đã thêm %s file từ kênh Telegram", n)
+            except Exception:  # noqa: BLE001
+                log.warning("Đồng bộ từ kênh thất bại", exc_info=True)
+            await asyncio.sleep(self.sync_interval)
 
     async def _backup_loop(self) -> None:
         assert self.backup_event
@@ -122,6 +143,8 @@ class Runtime:
 
     async def shutdown(self) -> None:
         await self.jobs.wait_all()
+        if self.sync_task:
+            self.sync_task.cancel()
         if self.backup_task:
             self.backup_task.cancel()
             if self.backup_event and self.backup_event.is_set() and self.service:
@@ -181,9 +204,9 @@ class PrepareIn(BaseModel):
 
 def create_app(data_dir: Path | None = None, env_file: Path | None = None,
                session_factory: Callable[..., Any] | None = None,
-               backup_delay: float = 30.0) -> FastAPI:
+               backup_delay: float = 30.0, sync_interval: float = 60.0) -> FastAPI:
     rt = Runtime(Path(data_dir or config.DATA_DIR), Path(env_file or config.ENV_FILE),
-                 session_factory or _default_session_factory, backup_delay)
+                 session_factory or _default_session_factory, backup_delay, sync_interval)
     rt.data_dir.mkdir(parents=True, exist_ok=True)
     shutil.rmtree(rt.tmp_dir, ignore_errors=True)
     rt.tmp_dir.mkdir(parents=True, exist_ok=True)
@@ -349,6 +372,15 @@ def create_app(data_dir: Path | None = None, env_file: Path | None = None,
 
         job = rt.jobs.start("upload", name, size, work, _describe_error)
         return {"job_id": job.id}
+
+    @app.post("/api/sync")
+    async def sync():
+        try:
+            return {"imported": await rt.sync()}
+        except HTTPException:
+            raise
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(502, f"Không đồng bộ được: {_describe_error(e)}") from e
 
     @app.get("/api/jobs")
     async def jobs():

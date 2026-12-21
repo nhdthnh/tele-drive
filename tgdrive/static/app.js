@@ -284,6 +284,21 @@ async function download(f) {
   } catch (e) { toast(e.message, true); }
 }
 
+// ---------- đồng bộ từ kênh Telegram ----------
+$("#btn-sync").addEventListener("click", async (ev) => {
+  const btn = ev.currentTarget; btn.disabled = true;
+  try {
+    const { imported } = await api("POST", "/api/sync");
+    toast(imported ? `Đã thêm ${imported} file từ Telegram vào thư mục “Từ Telegram”` : "Không có file mới trong kênh");
+    refresh();
+  } catch (e) { toast(e.message, true); } finally { btn.disabled = false; }
+});
+
+// Server tự đồng bộ mỗi 60 giây; trang tự làm mới danh sách để hiện file mới.
+setInterval(() => {
+  if (!$("#view-drive").hidden && !document.hidden && !$("#dlg").open && !state.searching) refresh();
+}, 30000);
+
 // ---------- upload ----------
 $("#btn-upload").addEventListener("click", () => $("#file-input").click());
 $("#file-input").addEventListener("change", (ev) => { uploadFiles([...ev.target.files]); ev.target.value = ""; });

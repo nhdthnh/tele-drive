@@ -1,10 +1,21 @@
 """Giao diện trừu tượng cho nơi lưu các phần file (Telegram thật hoặc bản giả)."""
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Protocol
 
 Progress = Callable[[int, int], None]  # (đã xong, tổng) của phần hiện tại
+
+
+@dataclass
+class RemoteFile:
+    """Một tin nhắn có file trong kênh."""
+    message_id: int
+    name: str | None  # None nếu Telegram không có tên file (ảnh, ghi âm…)
+    ext: str          # phần mở rộng đoán từ loại file, ví dụ ".jpg"
+    size: int
+    caption: str
 
 
 class StorageBackend(Protocol):
@@ -24,3 +35,6 @@ class StorageBackend(Protocol):
         """message_id của mọi tin nhắn có caption bắt đầu bằng prefix."""
 
     async def find_latest_by_caption(self, caption: str) -> int | None: ...
+
+    async def list_files(self, min_id: int) -> list[RemoteFile]:
+        """Các tin nhắn có file với message_id > min_id, theo thứ tự tăng dần."""

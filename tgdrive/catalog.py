@@ -248,6 +248,13 @@ class Catalog:
             raise NotFound(file_id)
         return self._file(rows[0])
 
+    def message_known(self, message_id: int) -> bool:
+        return bool(self._q("SELECT 1 FROM parts WHERE message_id=?", (message_id,)))
+
+    def folder_by_name(self, name: str, parent_id: int | None) -> Folder | None:
+        rows = self._q("SELECT id, name, parent_id FROM folders WHERE name=? AND parent_id IS ?", (name, parent_id))
+        return Folder(*rows[0]) if rows else None
+
     def get_parts(self, file_id: int) -> list[Part]:
         return [Part(*r) for r in self._q(
             "SELECT file_id, idx, message_id, size FROM parts WHERE file_id=? ORDER BY idx", (file_id,))]

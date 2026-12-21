@@ -10,6 +10,15 @@ Dùng tài khoản Telegram của bạn làm kho lưu trữ cloud cá nhân. Ý 
 - Có thể **mã hoá** từng file bằng mật khẩu (AES-256-GCM, khoá sinh bằng scrypt) trước khi gửi lên Telegram.
 - Danh mục file (SQLite) tự được **sao lưu lên kênh**. Sang máy mới chỉ cần đăng nhập là khôi phục được.
 
+## Gửi file thẳng từ ứng dụng Telegram
+
+Bạn có thể gửi file trực tiếp vào kênh `TGDrive Storage` bằng ứng dụng Telegram (điện thoại hoặc máy tính).
+App tự quét kênh mỗi 60 giây (hoặc bấm **⟳ Đồng bộ**) và thêm các file đó vào thư mục **"Từ Telegram"**.
+Sau đó bạn đổi tên, di chuyển, tải về như file bình thường; xoá trên web cũng xoá tin nhắn trong kênh.
+
+Giới hạn: file gửi từ Telegram không có mã băm gốc nên không kiểm tra được toàn vẹn khi tải về,
+không được mã hoá, và nếu xoá tin nhắn trực tiếp trong kênh thì web chưa tự gỡ file đó.
+
 ## Cài đặt
 
 Cần Python 3.11 trở lên.

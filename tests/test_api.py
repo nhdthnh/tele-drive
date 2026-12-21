@@ -18,7 +18,8 @@ def make_client(tmp_path, monkeypatch):
 
     def _make(authorized=True):
         app = create_app(data_dir=tmp_path / "data", env_file=tmp_path / ".env",
-                         session_factory=lambda *a: FakeSession(authorized), backup_delay=0.05)
+                         session_factory=lambda *a: FakeSession(authorized), backup_delay=0.05,
+                         sync_interval=0)
         (tmp_path / ".env").write_text("TG_API_ID=1\nTG_API_HASH=x\n")
         transport = httpx.ASGITransport(app=app)
         client = httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:8765", headers=H)
@@ -152,3 +153,13 @@ async def test_status_reports_login_stage(make_client):
         assert (await c.get("/api/status")).json()["stage"] == "phone"
         await c.post("/api/login/send-code", json={"phone": "+84123"})
         assert (await c.get("/api/status")).json()["stage"] == "code"
+
+
+async def test_sync_endpoint(make_client):
+    async with make_client() as c:
+        rt = c.app.state.rt
+        await c.get("/api/list")
+        rt.session.backend.add_external(b"hello", "tu-telegram.txt")
+        r = await c.post("/api/sync")
+        assert r.json() == {"imported": 1}
+        assert [f["name"] for f in (await c.get("/api/search", params={"q": "tu-telegram"})).json()] == ["tu-telegram.txt"]

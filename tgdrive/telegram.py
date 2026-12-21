@@ -13,7 +13,7 @@ from telethon.errors import FloodWaitError, SessionPasswordNeededError
 from telethon.tl.functions.channels import CreateChannelRequest
 from telethon.tl.types import DocumentAttributeFilename, PeerChannel
 
-from .backend import Progress
+from .backend import Progress, RemoteFile
 
 log = logging.getLogger(__name__)
 
@@ -134,6 +134,17 @@ class TelethonBackend:
                 if (m.message or "").startswith(prefix):
                     found.add(m.id)
             return sorted(found)
+        return await retry(op)
+
+    async def list_files(self, min_id: int) -> list[RemoteFile]:
+        async def op() -> list[RemoteFile]:
+            out = []
+            async for m in self.client.iter_messages(self.channel, min_id=min_id, reverse=True):
+                f = m.file
+                if f is None or not f.size:
+                    continue
+                out.append(RemoteFile(m.id, f.name, f.ext or "", f.size, m.message or ""))
+            return out
         return await retry(op)
 
     async def delete_messages(self, ids: list[int]) -> None:
