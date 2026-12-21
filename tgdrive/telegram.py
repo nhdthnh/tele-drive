@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
+import time
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Literal, TypeVar
 
@@ -152,11 +153,47 @@ class TelethonBackend:
         return await retry(op)
 
 
+class LoginError(Exception):
+    """Lỗi đăng nhập, thông báo đã dịch sang tiếng Việt."""
+
+
+def _login_message(e: Exception) -> str:
+    from telethon import errors as E
+    table = [
+        (E.SendCodeUnavailableError, "Đã gửi mã quá nhiều lần cho số này. Hãy dùng mã đã nhận trong ứng dụng "
+                                     "Telegram (tin nhắn từ tài khoản \"Telegram\"), hoặc chờ vài giờ rồi thử lại."),
+        (E.PhoneNumberInvalidError, "Số điện thoại không hợp lệ. Nhập kèm mã quốc gia, ví dụ +84…"),
+        (E.PhoneNumberBannedError, "Số điện thoại này đã bị Telegram khoá."),
+        (E.PhoneNumberFloodError, "Telegram tạm chặn vì thử quá nhiều lần. Hãy chờ rồi thử lại."),
+        (E.PhoneCodeInvalidError, "Mã không đúng. Kiểm tra lại mã trong ứng dụng Telegram."),
+        (E.PhoneCodeEmptyError, "Chưa nhập mã."),
+        (E.PhoneCodeExpiredError, "Mã đã hết hạn. Bấm \"Gửi lại mã\" để nhận mã mới."),
+        (E.PasswordHashInvalidError, "Mật khẩu 2 lớp không đúng. Kiểm tra Caps Lock và tắt bộ gõ tiếng Việt "
+                                     "(Unikey/EVKey) rồi nhập lại."),
+    ]
+    if isinstance(e, E.FloodWaitError):
+        return f"Telegram yêu cầu chờ {e.seconds} giây rồi thử lại."
+    for cls, msg in table:
+        if isinstance(e, cls):
+            return msg
+    return str(e)
+
+
+CODE_REUSE_SECONDS = 600
+
+
 class TelegramSession:
-    def __init__(self, api_id: int, api_hash: str, session_path: Path):
-        Path(session_path).parent.mkdir(parents=True, exist_ok=True)
-        self.client = TelegramClient(str(session_path), api_id, api_hash)
+    def __init__(self, api_id: int, api_hash: str, session_path: Path | None, client: Any = None):
+        if client is None:
+            Path(session_path).parent.mkdir(parents=True, exist_ok=True)  # type: ignore[arg-type]
+            client = TelegramClient(str(session_path), api_id, api_hash)
+        self.client = client
         self._phone: str | None = None
+        self._code_sent_at = 0.0
+        self._stage = "phone"  # phone -> code -> (password) -> done
+
+    def login_stage(self) -> str:
+        return self._stage
 
     async def connect(self) -> None:
         if not self.client.is_connected():
@@ -167,24 +204,45 @@ class TelegramSession:
 
     async def is_authorized(self) -> bool:
         await self.connect()
-        return await self.client.is_user_authorized()
+        ok = await self.client.is_user_authorized()
+        if ok:
+            self._stage = "done"
+        return ok
 
-    async def send_code(self, phone: str) -> None:
+    async def send_code(self, phone: str, force: bool = False) -> None:
+        """Gửi mã đăng nhập. Gọi lại với cùng số (ví dụ sau khi tải lại trang) sẽ KHÔNG
+        gửi lại, vì mỗi lần gửi lại Telegram chuyển sang kênh khác (SMS, gọi điện…) và
+        đến lúc hết kênh thì từ chối (SendCodeUnavailable)."""
+        phone = phone.strip()
+        fresh = time.time() - self._code_sent_at < CODE_REUSE_SECONDS
+        if not force and phone == self._phone and fresh and self._stage == "code":
+            return
         await self.connect()
-        self._phone = phone.strip()
-        await self.client.send_code_request(self._phone)
+        try:
+            await self.client.send_code_request(phone)
+        except Exception as e:  # noqa: BLE001
+            raise LoginError(_login_message(e)) from e
+        self._phone, self._code_sent_at, self._stage = phone, time.time(), "code"
 
     async def sign_in_code(self, code: str) -> Literal["ok", "password_needed"]:
         if not self._phone:
-            raise ValueError("Chưa gửi mã")
+            raise LoginError("Chưa gửi mã. Nhập số điện thoại trước.")
         try:
             await self.client.sign_in(self._phone, code.strip())
         except SessionPasswordNeededError:
+            self._stage = "password"
             return "password_needed"
+        except Exception as e:  # noqa: BLE001
+            raise LoginError(_login_message(e)) from e
+        self._stage = "done"
         return "ok"
 
     async def sign_in_password(self, password: str) -> None:
-        await self.client.sign_in(password=password)
+        try:
+            await self.client.sign_in(password=password)
+        except Exception as e:  # noqa: BLE001
+            raise LoginError(_login_message(e)) from e
+        self._stage = "done"
 
     async def log_out(self) -> None:
         await self.client.log_out()

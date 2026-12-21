@@ -37,6 +37,8 @@ button:disabled { opacity: .6; cursor: wait; }
 .card form { display: grid; gap: 14px; margin: 18px 0; }
 .card label { display: grid; gap: 6px; font-size: 14px; }
 .muted { color: var(--muted); font-size: 13px; }
+.card .muted { margin: 0; }
+.links { display: flex; justify-content: space-between; }
 
 main { max-width: 1100px; margin: 0 auto; padding: 20px 24px 120px; }
 .toolbar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; margin-bottom: 14px; }

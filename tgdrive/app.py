@@ -147,6 +147,7 @@ class ConfigIn(BaseModel):
 
 class PhoneIn(BaseModel):
     phone: str
+    force: bool = False  # true = nút "Gửi lại mã"
 
 
 class CodeIn(BaseModel):
@@ -228,7 +229,8 @@ def create_app(data_dir: Path | None = None, env_file: Path | None = None,
     async def status():
         session = rt.get_session()
         authorized = bool(session) and await session.is_authorized()
-        return {"configured": session is not None, "authorized": authorized}
+        stage = session.login_stage() if session else "phone"
+        return {"configured": session is not None, "authorized": authorized, "stage": stage}
 
     @app.post("/api/config")
     async def set_config(body: ConfigIn):
@@ -256,7 +258,7 @@ def create_app(data_dir: Path | None = None, env_file: Path | None = None,
 
     @app.post("/api/login/send-code")
     async def send_code(body: PhoneIn):
-        await _login(_session().send_code(body.phone))
+        await _login(_session().send_code(body.phone, force=body.force))
         return {"ok": True}
 
     @app.post("/api/login/code")

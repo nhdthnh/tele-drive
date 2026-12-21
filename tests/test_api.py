@@ -56,7 +56,7 @@ async def _download(client, file_id, password=None):
 
 async def test_status(make_client):
     async with make_client() as c:
-        assert (await c.get("/api/status")).json() == {"configured": True, "authorized": True}
+        assert (await c.get("/api/status")).json() == {"configured": True, "authorized": True, "stage": "done"}
 
 
 async def test_requires_login(make_client):
@@ -145,3 +145,10 @@ async def test_catalog_backed_up_after_change(make_client):
                 break
             await asyncio.sleep(0.02)
         assert rt.catalog.get_meta("backup_msg_id")
+
+
+async def test_status_reports_login_stage(make_client):
+    async with make_client(authorized=False) as c:
+        assert (await c.get("/api/status")).json()["stage"] == "phone"
+        await c.post("/api/login/send-code", json={"phone": "+84123"})
+        assert (await c.get("/api/status")).json()["stage"] == "code"

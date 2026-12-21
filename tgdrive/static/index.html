@@ -33,8 +33,13 @@
       <button class="primary">Gửi mã</button>
     </form>
     <form id="form-code" hidden>
+      <p class="muted">Mã được gửi vào <b>ứng dụng Telegram</b> của bạn (tin nhắn từ tài khoản “Telegram”), không phải SMS.</p>
       <label>Mã Telegram vừa gửi cho bạn <input name="code" inputmode="numeric" required autocomplete="one-time-code"></label>
       <button class="primary">Đăng nhập</button>
+      <div class="links">
+        <button type="button" class="link" id="btn-resend">Gửi lại mã</button>
+        <button type="button" class="link" id="btn-change-phone">Đổi số điện thoại</button>
+      </div>
     </form>
     <form id="form-2fa" hidden>
       <label>Mật khẩu 2 lớp (cloud password) <input name="password" type="password" required></label>

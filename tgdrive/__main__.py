@@ -11,7 +11,7 @@ import uvicorn
 from . import config
 from .app import create_app
 
-HOST, PORT = "127.0.0.1", 8765
+HOST, PORT = "127.0.0.1", int(os.environ.get("TGDRIVE_PORT", "8765"))
 
 
 def main() -> None:

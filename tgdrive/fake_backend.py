@@ -76,26 +76,32 @@ class FakeSession:
         self.needs_password = needs_password
         self.backend = FakeBackend()
         self.backend.channel_id = 1  # type: ignore[attr-defined]
+        self.stage = "done" if authorized else "phone"
+
+    def login_stage(self) -> str:
+        return self.stage
 
     async def is_authorized(self) -> bool:
         return self.authorized
 
-    async def send_code(self, phone: str) -> None:
+    async def send_code(self, phone: str, force: bool = False) -> None:
         if not phone.strip():
             raise ValueError("Số điện thoại không hợp lệ")
+        self.stage = "code"
 
     async def sign_in_code(self, code: str) -> str:
         if code.strip() != "12345":
             raise ValueError("Mã không đúng")
         if self.needs_password:
+            self.stage = "password"
             return "password_needed"
-        self.authorized = True
+        self.authorized, self.stage = True, "done"
         return "ok"
 
     async def sign_in_password(self, password: str) -> None:
         if password != "pw":
             raise ValueError("Sai mật khẩu")
-        self.authorized = True
+        self.authorized, self.stage = True, "done"
 
     async def storage(self, channel_id: int | None) -> FakeBackend:
         return self.backend

@@ -23,7 +23,7 @@ async function api(method, url, body, isForm = false) {
 function toast(msg, isError = false) {
   const t = $("#toast");
   t.textContent = msg; t.className = "toast" + (isError ? " error" : ""); t.hidden = false;
-  clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), 3500);
+  clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), isError ? 9000 : 3500);
 }
 
 function fmtSize(n) {
@@ -86,7 +86,7 @@ async function boot() {
   try {
     const s = await api("GET", "/api/status");
     if (!s.configured) return show("setup");
-    if (!s.authorized) return show("login");
+    if (!s.authorized) { showLoginStep(s.stage); return show("login"); }
     show("drive");
     await refresh();
     pollJobs();
@@ -109,23 +109,43 @@ async function withBusy(form, fn) {
   try { await fn(); } catch (e) { toast(e.message, true); } finally { btn.disabled = false; }
 }
 
+function showLoginStep(stage) {
+  const step = stage === "code" || stage === "password" ? stage : "phone";
+  $("#form-phone").hidden = step !== "phone";
+  $("#form-code").hidden = step !== "code";
+  $("#form-2fa").hidden = step !== "password";
+  const input = { phone: "#form-phone input", code: "#form-code input", password: "#form-2fa input" }[step];
+  setTimeout(() => $(input).focus(), 0);
+}
+
+let lastPhone = "";
 $("#form-phone").addEventListener("submit", (ev) => {
   ev.preventDefault();
   withBusy(ev.target, async () => {
-    await api("POST", "/api/login/send-code", { phone: new FormData(ev.target).get("phone") });
-    $("#form-phone").hidden = true; $("#form-code").hidden = false;
-    $("#form-code input").focus();
+    lastPhone = new FormData(ev.target).get("phone");
+    await api("POST", "/api/login/send-code", { phone: lastPhone });
+    showLoginStep("code");
     toast("Đã gửi mã. Kiểm tra ứng dụng Telegram của bạn.");
   });
 });
+
+$("#btn-resend").addEventListener("click", async (ev) => {
+  const phone = lastPhone || $("#form-phone input").value;
+  if (!phone) return showLoginStep("phone");
+  ev.target.disabled = true;
+  try {
+    await api("POST", "/api/login/send-code", { phone, force: true });
+    toast("Đã gửi lại mã.");
+  } catch (e) { toast(e.message, true); } finally { ev.target.disabled = false; }
+});
+$("#btn-change-phone").addEventListener("click", () => showLoginStep("phone"));
 
 $("#form-code").addEventListener("submit", (ev) => {
   ev.preventDefault();
   withBusy(ev.target, async () => {
     const r = await api("POST", "/api/login/code", { code: new FormData(ev.target).get("code") });
-    if (r.result === "password_needed") {
-      $("#form-code").hidden = true; $("#form-2fa").hidden = false; $("#form-2fa input").focus();
-    } else boot();
+    if (r.result === "password_needed") showLoginStep("password");
+    else boot();
   });
 });
 
