@@ -16,6 +16,7 @@ class RemoteFile:
     ext: str          # phần mở rộng đoán từ loại file, ví dụ ".jpg"
     size: int
     caption: str
+    media_id: int | None = None  # document/photo id: giống nhau nếu cùng một file được chuyển tiếp lại
 
 
 class StorageBackend(Protocol):

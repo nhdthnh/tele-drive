@@ -239,14 +239,20 @@ class DriveService:
         folder_id: int | None = None
         for r in remote:
             last = max(last, r.message_id)
-            if r.caption.startswith(OWN_CAPTION_PREFIX) or self.catalog.message_known(r.message_id):
+            if r.caption.startswith(OWN_CAPTION_PREFIX):
                 continue
+            if self.catalog.message_known(r.message_id):
+                if r.media_id is not None:  # file nhập từ trước: ghi bổ sung mã nội dung
+                    self.catalog.set_part_media_id(r.message_id, r.media_id)
+                continue
+            if r.media_id is not None and self.catalog.media_known(r.media_id):
+                continue  # cùng một file bị gửi / chuyển tiếp lại vào kênh
             if folder_id is None:
                 folder = self.catalog.folder_by_name(IMPORT_FOLDER, None) or self.catalog.create_folder(IMPORT_FOLDER, None)
                 folder_id = folder.id
             name = r.name or f"telegram_{r.message_id}{r.ext}"
             entry = self.catalog.create_file(folder_id, name, r.size, "", False)
-            self.catalog.add_part(entry.id, 0, r.message_id, r.size)
+            self.catalog.add_part(entry.id, 0, r.message_id, r.size, r.media_id)
             self.catalog.mark_ready(entry.id)
             imported += 1
         self.catalog.set_meta("sync_last_id", str(last), notify=imported > 0)

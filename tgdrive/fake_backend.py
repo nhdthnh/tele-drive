@@ -15,6 +15,7 @@ class FakeMessage:
     caption: str
     ext: str = ""
     thumb: bytes | None = None
+    media_id: int | None = None
 
 
 class FakeBackend:
@@ -76,15 +77,15 @@ class FakeBackend:
         return self.messages[message_id].thumb
 
     def add_external(self, data: bytes, filename: str | None, ext: str = "", caption: str = "",
-                     thumb: bytes | None = None) -> int:
+                     thumb: bytes | None = None, media_id: int | None = None) -> int:
         """Giả lập người dùng gửi file thẳng vào kênh bằng ứng dụng Telegram."""
         mid = self._next
         self._next += 1
-        self.messages[mid] = FakeMessage(data, filename, caption, ext, thumb)
+        self.messages[mid] = FakeMessage(data, filename, caption, ext, thumb, media_id)
         return mid
 
     async def list_files(self, min_id: int) -> list[RemoteFile]:
-        return [RemoteFile(i, m.filename, m.ext, len(m.data), m.caption)
+        return [RemoteFile(i, m.filename, m.ext, len(m.data), m.caption, m.media_id)
                 for i, m in sorted(self.messages.items()) if i > min_id]
 
     async def find_latest_by_caption(self, caption: str) -> int | None:

@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS parts (
   idx INTEGER NOT NULL,
   message_id INTEGER NOT NULL,
   size INTEGER NOT NULL,
+  media_id INTEGER,  -- mã nội dung Telegram (document/photo id), giữ nguyên khi chuyển tiếp
   PRIMARY KEY (file_id, idx)
 );
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -80,7 +81,15 @@ class Catalog:
         self._db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
         self._lock = threading.RLock()
         self._db.executescript(SCHEMA)
+        self._migrate()
         self.on_change: Callable[[], None] | None = None
+
+    def _migrate(self) -> None:
+        cols = [r[1] for r in self._q("PRAGMA table_info(parts)")]
+        if "media_id" not in cols:
+            self._w("ALTER TABLE parts ADD COLUMN media_id INTEGER")
+            # quét lại toàn bộ kênh ở lần đồng bộ sau để ghi bổ sung mã nội dung
+            self._w("INSERT OR REPLACE INTO meta(key, value) VALUES ('sync_last_id', '0')")
 
     def close(self) -> None:
         self._db.close()
@@ -235,13 +244,13 @@ class Catalog:
     def file_exists(self, file_id: int) -> bool:
         return bool(self._q("SELECT 1 FROM files WHERE id=?", (file_id,)))
 
-    def add_part(self, file_id: int, idx: int, message_id: int, size: int) -> None:
+    def add_part(self, file_id: int, idx: int, message_id: int, size: int, media_id: int | None = None) -> None:
         """Ghi một phần đã gửi; raise NotFound nếu file đã bị xoá trong lúc tải lên."""
         with self._lock:
             if not self.file_exists(file_id):
                 raise NotFound(file_id)
-            self._w("INSERT INTO parts(file_id, idx, message_id, size) VALUES (?, ?, ?, ?)",
-                (file_id, idx, message_id, size))
+            self._w("INSERT INTO parts(file_id, idx, message_id, size, media_id) VALUES (?, ?, ?, ?, ?)",
+                    (file_id, idx, message_id, size, media_id))
 
     def mark_ready(self, file_id: int) -> None:
         self._w("UPDATE files SET status='ready' WHERE id=?", (file_id,))
@@ -255,6 +264,12 @@ class Catalog:
 
     def message_known(self, message_id: int) -> bool:
         return bool(self._q("SELECT 1 FROM parts WHERE message_id=?", (message_id,)))
+
+    def media_known(self, media_id: int) -> bool:
+        return bool(self._q("SELECT 1 FROM parts WHERE media_id=?", (media_id,)))
+
+    def set_part_media_id(self, message_id: int, media_id: int) -> None:
+        self._w("UPDATE parts SET media_id=? WHERE message_id=? AND media_id IS NULL", (media_id, message_id))
 
     def folder_by_name(self, name: str, parent_id: int | None) -> Folder | None:
         rows = self._q("SELECT id, name, parent_id FROM folders WHERE name=? AND parent_id IS ?", (name, parent_id))

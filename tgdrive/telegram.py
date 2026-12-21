@@ -190,7 +190,9 @@ class TelethonBackend:
                 f = m.file
                 if f is None or not f.size:
                     continue
-                out.append(RemoteFile(m.id, f.name, f.ext or "", f.size, m.message or ""))
+                media = m.document or m.photo
+                out.append(RemoteFile(m.id, f.name, f.ext or "", f.size, m.message or "",
+                                      getattr(media, "id", None)))
             return out
         return await retry(op)
 

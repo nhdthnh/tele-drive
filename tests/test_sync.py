@@ -63,3 +63,76 @@ async def test_moved_imported_file_not_reimported(env):
     cat.move_file(f.id, None)
     cat.set_meta("sync_last_id", "0")  # buộc quét lại từ đầu
     assert await svc.sync_from_channel() == 0
+
+
+# ---- file gửi trùng (chuyển tiếp lại cùng một file) ----
+async def test_forwarded_duplicate_skipped(env):
+    cat, be, svc, tmp = env
+    be.add_external(b"video", "Video.mkv", media_id=555)
+    assert await svc.sync_from_channel() == 1
+    be.add_external(b"video", "Video.mkv", media_id=555)  # chuyển tiếp lại
+    assert await svc.sync_from_channel() == 0
+    assert len(cat.search("Video")) == 1
+
+
+async def test_duplicate_in_same_scan_skipped(env):
+    cat, be, svc, tmp = env
+    be.add_external(b"a", "a.jpg", media_id=7)
+    be.add_external(b"a", "a.jpg", media_id=7)
+    assert await svc.sync_from_channel() == 1
+
+
+async def test_duplicate_of_moved_file_skipped(env):
+    cat, be, svc, tmp = env
+    be.add_external(b"v", "v.mp4", media_id=9)
+    await svc.sync_from_channel()
+    f = cat.search("v.mp4")[0]
+    cat.move_file(f.id, cat.create_folder("Khác", None).id)
+    be.add_external(b"v", "v.mp4", media_id=9)
+    assert await svc.sync_from_channel() == 0
+
+
+async def test_different_files_same_name_both_imported(env):
+    cat, be, svc, tmp = env
+    be.add_external(b"1", "IMG.jpg", media_id=1)
+    be.add_external(b"2", "IMG.jpg", media_id=2)
+    assert await svc.sync_from_channel() == 2
+
+
+async def test_reimport_allowed_after_original_deleted(env):
+    cat, be, svc, tmp = env
+    be.add_external(b"v", "v.mp4", media_id=9)
+    await svc.sync_from_channel()
+    await svc.delete_file(cat.search("v.mp4")[0].id)
+    be.add_external(b"v", "v.mp4", media_id=9)
+    assert await svc.sync_from_channel() == 1
+
+
+def test_old_catalog_migrated(tmp_path):
+    """Danh mục tạo trước khi có cột media_id vẫn mở được, và lần đồng bộ sau quét lại cả kênh."""
+    import sqlite3
+    db = tmp_path / "old.db"
+    con = sqlite3.connect(db)
+    con.executescript("""
+      CREATE TABLE parts (file_id INTEGER NOT NULL, idx INTEGER NOT NULL, message_id INTEGER NOT NULL,
+                          size INTEGER NOT NULL, PRIMARY KEY (file_id, idx));
+      CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      INSERT INTO meta VALUES ('sync_last_id', '42');
+    """)
+    con.close()
+    cat = Catalog(db)
+    assert "media_id" in [r[1] for r in cat._q("PRAGMA table_info(parts)")]
+    assert cat.get_meta("sync_last_id") == "0"
+
+
+async def test_backfill_media_id_on_rescan(env):
+    """File nhập trước khi có tính năng này: lần quét lại sẽ ghi bổ sung mã nội dung."""
+    cat, be, svc, tmp = env
+    mid = be.add_external(b"v", "v.mp4", media_id=9)
+    await svc.sync_from_channel()
+    cat._w("UPDATE parts SET media_id=NULL")
+    cat.set_meta("sync_last_id", "0")
+    await svc.sync_from_channel()
+    be.add_external(b"v", "v.mp4", media_id=9)
+    assert await svc.sync_from_channel() == 0
+    assert cat._q("SELECT media_id FROM parts WHERE message_id=?", (mid,)) == [(9,)]
