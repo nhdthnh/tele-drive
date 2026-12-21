@@ -59,6 +59,8 @@ $env:TGDRIVE_FAKE = "1"; .venv\Scripts\python -m tgdrive
 - Telegram không cam kết giữ dữ liệu mãi mãi, và tài khoản bị khoá là mất hết.
   **Với file quan trọng, hãy giữ thêm một bản sao lưu ở nơi khác.**
 - Quên mật khẩu mã hoá là mất file. Mật khẩu không được lưu ở bất kỳ đâu.
+- Gói `cryptg` (cài sẵn theo dự án) giúp truyền file nhanh hơn rất nhiều. Nếu log báo
+  `cryptg module not installed` thì chạy lại lệnh cài đặt.
 - Tốc độ tải phụ thuộc vào giới hạn của Telegram. Khi Telegram yêu cầu chờ (FloodWait), app tự chờ rồi thử lại.
 - Khi tải lên, file được chép vào `data/tmp` trước, và với file mã hoá thì có thêm một bản đã mã hoá.
   Ổ đĩa cần còn trống khoảng 2–3 lần dung lượng file.
