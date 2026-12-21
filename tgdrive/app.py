@@ -287,6 +287,12 @@ class AuthCodeIn(BaseModel):
     code: str
 
 
+class ShareIn(BaseModel):
+    kind: str  # "file" | "folder"
+    id: int
+    days: int | None = None  # hết hạn sau số ngày; None = không hết hạn
+
+
 class PrepareIn(BaseModel):
     password: str | None = None
     inline: bool = False  # true = để xem trước: link dùng lại được (cho video tua) đến khi đóng
@@ -344,7 +350,7 @@ def create_app(data_dir: Path | None = None, env_file: Path | None = None,
         auth = RemoteAuth(remote_password, remote_secret.encode(), notify)  # type: ignore[union-attr]
     app.state.auth = auth
     COOKIE = "tgd_auth"
-    PUBLIC_API = ("/api/auth/",)
+    PUBLIC_API = ("/api/auth/", "/api/public/")
     BLOCKED_REMOTE = ("/api/config", "/api/login/")
 
     @app.middleware("http")
@@ -697,7 +703,92 @@ def create_app(data_dir: Path | None = None, env_file: Path | None = None,
             raise NotFound(file_id)
         if entry.encrypted:
             raise HTTPException(400, "File mã hoá cần mật khẩu để xem")
-        headers = {"Accept-Ranges": "bytes", "Content-Disposition": inline_disposition(entry.name)}
+        return _stream(svc, entry, request, inline_disposition(entry.name))
+
+    # ---- link chia sẻ (chủ tài khoản quản lý) ------------------------------
+    @app.post("/api/shares")
+    async def create_share(body: ShareIn):
+        svc = await rt.ensure_ready()
+        expires = time.time() + body.days * 86400 if body.days else None
+        token = svc.catalog.create_share(body.kind, body.id, expires)
+        return {"token": token, "path": f"/s/{token}"}
+
+    @app.get("/api/shares")
+    async def list_shares():
+        svc = await rt.ensure_ready()
+        return svc.catalog.list_shares()
+
+    @app.delete("/api/shares/{token}")
+    async def delete_share(token: str):
+        svc = await rt.ensure_ready()
+        svc.catalog.delete_share(token)
+        return {"ok": True}
+
+    # ---- trang công khai: chỉ đọc, chỉ trong phạm vi được chia sẻ ----------
+    def _share(svc: DriveService, token: str) -> tuple[str, int]:
+        sh = svc.catalog.get_share(token)
+        if sh is None:
+            raise NotFound(token)
+        return sh
+
+    def _public_file(svc: DriveService, token: str, file_id: int):
+        kind, item_id = _share(svc, token)
+        cat = svc.catalog
+        entry = cat.get_file(file_id)
+        if entry.status != "ready" or entry.encrypted or not cat.item_alive("file", file_id):
+            raise NotFound(file_id)
+        if kind == "file" and file_id != item_id:
+            raise NotFound(file_id)
+        if kind == "folder" and not cat.in_tree(entry.folder_id, item_id):
+            raise NotFound(file_id)
+        return entry
+
+    @app.get("/api/public/{token}/list")
+    async def public_list(token: str, folder_id: int | None = None):
+        svc = await rt.ensure_ready()
+        cat = svc.catalog
+        kind, item_id = _share(svc, token)
+        pub_file = lambda f: {"id": f.id, "name": f.name, "size": f.size, "created_at": f.created_at}  # noqa: E731
+        if kind == "file":
+            if folder_id is not None:
+                raise NotFound(folder_id)
+            f = cat.get_file(item_id)
+            return {"kind": "file", "name": f.name, "path": [], "folders": [], "files": [pub_file(f)]}
+        fid = item_id if folder_id is None else folder_id
+        if not cat.in_tree(fid, item_id):
+            raise NotFound(fid)
+        folders, files = cat.list_folder(fid)
+        full = cat.folder_path(fid)
+        root_idx = next(i for i, x in enumerate(full) if x.id == item_id)
+        return {
+            "kind": "folder", "name": full[root_idx].name,
+            "path": [{"id": x.id, "name": x.name} for x in full[root_idx + 1:]],
+            "folders": [{"id": x.id, "name": x.name} for x in folders],
+            "files": [pub_file(f) for f in files if not f.encrypted],
+        }
+
+    @app.get("/api/public/{token}/files/{file_id}/download")
+    async def public_download(token: str, file_id: int, request: Request):
+        svc = await rt.ensure_ready()
+        entry = _public_file(svc, token, file_id)
+        return _stream(svc, entry, request, f"attachment; filename*=utf-8''{quote(entry.name)}")
+
+    @app.get("/api/public/{token}/files/{file_id}/thumb")
+    async def public_thumb(token: str, file_id: int):
+        svc = await rt.ensure_ready()
+        _public_file(svc, token, file_id)
+        data = await svc.thumbnail(file_id)
+        if not data:
+            raise HTTPException(404, "Không có ảnh thu nhỏ")
+        return Response(data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+    @app.get("/s/{token}")
+    async def share_page(token: str):
+        return FileResponse(STATIC_DIR / "share.html", media_type="text/html",
+                            headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+
+    def _stream(svc: DriveService, entry, request: Request, disposition: str):
+        headers = {"Accept-Ranges": "bytes", "Content-Disposition": disposition}
         try:
             rng = parse_range(request.headers.get("range"), entry.size)
         except ValueError:
@@ -706,7 +797,7 @@ def create_app(data_dir: Path | None = None, env_file: Path | None = None,
         headers["Content-Length"] = str(max(0, end - start + 1))
         if rng:
             headers["Content-Range"] = f"bytes {start}-{end}/{entry.size}"
-        body = svc.read_range(file_id, start, end) if entry.size else iter(())
+        body = svc.read_range(entry.id, start, end) if entry.size else iter(())
         return StreamingResponse(body, status_code=206 if rng else 200,
                                  media_type=preview_mime(entry.name), headers=headers)
 

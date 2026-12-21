@@ -79,6 +79,8 @@ function paintSelection() {
   $("#sel-count").textContent = n ? `Đã chọn ${n}` : "";
   for (const id of ["#sel-copy", "#sel-cut", "#sel-move", "#sel-delete", "#sel-clear"]) $(id).hidden = !n;
   $("#sel-download").hidden = !selected().files.length;
+  const one = n === 1 ? selected().objs[0] : null;
+  $("#sel-share").hidden = !one || (one.kind === "file" && one.obj.encrypted);
   const paste = $("#sel-paste");
   paste.hidden = !sel.clip;
   if (sel.clip) {
@@ -259,6 +261,7 @@ $("#sel-cut").addEventListener("click", () => toClipboard("cut"));
 $("#sel-paste").addEventListener("click", paste);
 $("#sel-move").addEventListener("click", () => { const s = selected(); moveItemsTo(s.files, s.folders); });
 $("#sel-download").addEventListener("click", downloadSelected);
+$("#sel-share").addEventListener("click", () => { const it = selected().objs[0]; if (it) shareItem(it.kind, it.obj); });
 $("#sel-delete").addEventListener("click", () => { const s = selected(); deleteItems(s.files, s.folders); });
 $("#sel-clear").addEventListener("click", () => {
   if (sel.keys.size) clearSelection(); else { sel.clip = null; paintSelection(); }

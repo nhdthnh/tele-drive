@@ -262,6 +262,7 @@ function setView(v) {
 function fileOps(f) {
   return [
     el("button", { class: "link", title: "Tải về", onclick: (e) => { e.stopPropagation(); download(f); } }, "⬇"),
+    ...(f.encrypted ? [] : [el("button", { class: "link", title: "Chia sẻ link công khai", onclick: (e) => { e.stopPropagation(); shareItem("file", f); } }, "🔗")]),
     el("button", { class: "link", title: "Đổi tên", onclick: (e) => { e.stopPropagation(); renameFile(f); } }, "✏️"),
     el("button", { class: "link", title: "Di chuyển", onclick: (e) => { e.stopPropagation(); moveItem("file", f); } }, "📂"),
     el("button", { class: "link danger", title: "Xoá", onclick: (e) => { e.stopPropagation(); deleteFile(f); } }, "🗑"),
@@ -269,6 +270,7 @@ function fileOps(f) {
 }
 function folderOps(f) {
   return [
+    el("button", { class: "link", title: "Chia sẻ link công khai", onclick: (e) => { e.stopPropagation(); shareItem("folder", f); } }, "🔗"),
     el("button", { class: "link", title: "Đổi tên", onclick: (e) => { e.stopPropagation(); renameFolder(f); } }, "✏️"),
     el("button", { class: "link", title: "Di chuyển", onclick: (e) => { e.stopPropagation(); moveItem("folder", f); } }, "📂"),
     el("button", { class: "link danger", title: "Xoá", onclick: (e) => { e.stopPropagation(); deleteFolder(f); } }, "🗑"),
@@ -376,6 +378,60 @@ async function download(f) {
     pollJobs(true);
   } catch (e) { toast(e.message, true); }
 }
+
+// ---------- chia sẻ link công khai ----------
+const shareUrl = (path) => location.origin + path;
+
+function linkBox(url) {
+  const input = el("input", { value: url, readonly: "" });
+  const copy = el("button", { type: "button", onclick: async () => {
+    try { await navigator.clipboard.writeText(url); copy.textContent = "✓ Đã chép"; }
+    catch { input.select(); document.execCommand("copy"); copy.textContent = "✓ Đã chép"; }
+  } }, "Chép link");
+  return el("div", { class: "share-link" }, input, copy);
+}
+
+async function shareItem(kind, item) {
+  const exp = el("select", {},
+    el("option", { value: "" }, "Không hết hạn"), el("option", { value: "1" }, "1 ngày"),
+    el("option", { value: "7" }, "7 ngày"), el("option", { value: "30" }, "30 ngày"));
+  const note = state.remote ? [] : [el("p", { class: "muted" },
+    "App đang chạy trên máy bạn, nên link chỉ mở được trên máy này. Dùng bản trên Render để người khác mở được.")];
+  const ok = await dialog({ title: `Chia sẻ “${item.name}”`, okText: "Tạo link", body: [
+    el("p", {}, kind === "folder"
+      ? "Ai có link đều xem và tải được mọi file trong thư mục này (cả thư mục con), trừ file mã hoá. Họ không thấy gì khác trong Drive của bạn."
+      : "Ai có link đều xem và tải được file này. Họ không thấy gì khác trong Drive của bạn."),
+    el("label", {}, "Hết hạn", exp), ...note] });
+  if (!ok) return;
+  let r;
+  try { r = await api("POST", "/api/shares", { kind, id: item.id, days: exp.value ? Number(exp.value) : null }); }
+  catch (e) { return toast(e.message, true); }
+  await dialog({ title: "Link chia sẻ", okText: "Xong", body: [linkBox(shareUrl(r.path)),
+    el("p", { class: "muted" }, "Thu hồi bất cứ lúc nào ở nút 🔗 Đã chia sẻ trên thanh công cụ.")] });
+}
+
+$("#btn-shares").addEventListener("click", async () => {
+  let shares;
+  try { shares = await api("GET", "/api/shares"); } catch (e) { return toast(e.message, true); }
+  const list = el("ul", { class: "share-list" });
+  if (!shares.length) list.append(el("li", { class: "muted" }, "Chưa chia sẻ gì."));
+  for (const s of shares) {
+    const exp = s.expires ? `hết hạn ${fmtDate(s.expires)}` : "không hết hạn";
+    const li = el("li", {},
+      el("span", { class: "n", title: s.name }, (s.kind === "folder" ? "📁 " : "📄 ") + s.name),
+      el("span", { class: "muted" }, exp),
+      el("button", { type: "button", class: "link", title: "Chép link", onclick: async (e) => {
+        await navigator.clipboard.writeText(shareUrl(`/s/${s.token}`)).catch(() => {});
+        e.target.textContent = "✓";
+      } }, "📋"),
+      el("button", { type: "button", class: "link danger", title: "Thu hồi link", onclick: async () => {
+        try { await api("DELETE", `/api/shares/${s.token}`); li.remove(); toast("Đã thu hồi link"); }
+        catch (err) { toast(err.message, true); }
+      } }, "Thu hồi"));
+    list.append(li);
+  }
+  await dialog({ title: "Link đã chia sẻ", okText: "Đóng", body: [list] });
+});
 
 // ---------- đồng bộ từ kênh Telegram ----------
 $("#btn-sync").addEventListener("click", async (ev) => {

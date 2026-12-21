@@ -1,6 +1,7 @@
 """Danh mục file/thư mục lưu trong SQLite trên máy."""
 from __future__ import annotations
 
+import secrets
 import sqlite3
 import threading
 import time
@@ -38,6 +39,13 @@ CREATE TABLE IF NOT EXISTS parts (
 );
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS trash_batches (id TEXT PRIMARY KEY, created REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS shares (
+  token TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,      -- 'file' | 'folder'
+  item_id INTEGER NOT NULL,
+  created REAL NOT NULL,
+  expires REAL             -- NULL = không hết hạn
+);
 """
 
 
@@ -499,6 +507,65 @@ class Catalog:
 
     def stale_uploads(self) -> list[FileEntry]:
         return [self._file(r) for r in self._q(f"SELECT {self._FCOLS} FROM files WHERE status='uploading'")]
+
+    # ---- link chia sẻ công khai -----------------------------------------
+    def item_alive(self, kind: str, item_id: int) -> bool:
+        if kind == "file":
+            return bool(self._q("SELECT 1 FROM files WHERE id=? AND status='ready' AND trash IS NULL", (item_id,)))
+        return bool(self._q("SELECT 1 FROM folders WHERE id=? AND trash IS NULL", (item_id,)))
+
+    def create_share(self, kind: str, item_id: int, expires: float | None) -> str:
+        if kind == "file":
+            if self.get_file(item_id).encrypted:
+                raise ValueError("File mã hoá bằng mật khẩu không chia sẻ công khai được")
+        elif kind == "folder":
+            self.get_folder(item_id)
+        else:
+            raise ValueError("Loại chia sẻ không hợp lệ")
+        if not self.item_alive(kind, item_id):
+            raise NotFound(item_id)
+        token = secrets.token_urlsafe(18)
+        self._w("INSERT INTO shares(token, kind, item_id, created, expires) VALUES (?, ?, ?, ?, ?)",
+                (token, kind, item_id, time.time(), expires))
+        self._changed()
+        return token
+
+    def get_share(self, token: str) -> tuple[str, int] | None:
+        """(kind, item_id) nếu link còn hiệu lực: chưa thu hồi, chưa hết hạn, mục còn tồn tại."""
+        rows = self._q("SELECT kind, item_id, expires FROM shares WHERE token=?", (token,))
+        if not rows:
+            return None
+        kind, item_id, expires = rows[0]
+        if expires is not None and expires < time.time():
+            return None
+        return (kind, item_id) if self.item_alive(kind, item_id) else None
+
+    def list_shares(self) -> list[dict]:
+        out = []
+        for token, kind, item_id, created, expires in self._q(
+                "SELECT token, kind, item_id, created, expires FROM shares ORDER BY created DESC"):
+            table = "files" if kind == "file" else "folders"
+            row = self._q(f"SELECT name FROM {table} WHERE id=? AND trash IS NULL", (item_id,))
+            if row:
+                out.append({"token": token, "kind": kind, "id": item_id, "name": row[0][0],
+                            "created": created, "expires": expires})
+        return out
+
+    def delete_share(self, token: str) -> None:
+        self._w("DELETE FROM shares WHERE token=?", (token,))
+        self._changed()
+
+    def in_tree(self, folder_id: int | None, root: int) -> bool:
+        """folder_id có nằm trong cây thư mục root (kể cả chính root) và không bị xoá không."""
+        seen = 0
+        while folder_id is not None and seen < 10_000:
+            rows = self._q("SELECT parent_id, trash FROM folders WHERE id=?", (folder_id,))
+            if not rows or rows[0][1] is not None:
+                return False
+            if folder_id == root:
+                return True
+            folder_id, seen = rows[0][0], seen + 1
+        return False
 
     def backup_to(self, dest: Path) -> None:
         dest = Path(dest)

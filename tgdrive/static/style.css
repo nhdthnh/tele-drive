@@ -181,3 +181,15 @@ tr.item.sel td { background: color-mix(in srgb, var(--accent) 14%, transparent);
 .undo-toast #undo-btn { color: #7cc4ff; font-weight: 600; }
 .undo-toast .muted { color: #bbb; }
 @media (max-width: 640px) { .undo-toast { left: 12px; right: 12px; bottom: 12px; } }
+
+/* ---------- trang chia sẻ công khai ---------- */
+.share-page .tile { cursor: default; }
+.share-page .tdl { text-align: center; margin-top: 6px; }
+.btn-dl { display: inline-block; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--line);
+  color: var(--accent); text-decoration: none; font-size: 13px; background: var(--card); }
+.btn-dl:hover { border-color: var(--accent); }
+.share-link { display: flex; gap: 8px; }
+.share-link input { flex: 1; font-family: ui-monospace, monospace; font-size: 13px; }
+.share-list { list-style: none; padding: 0; margin: 0; max-height: 50vh; overflow: auto; }
+.share-list li { display: flex; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.share-list li .n { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

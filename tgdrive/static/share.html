@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <title>File được chia sẻ</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="share-page">
+  <header class="topbar">
+    <div class="brand"><span class="logo">☁</span> <span id="share-title">File được chia sẻ</span></div>
+  </header>
+
+  <main id="share-main" hidden>
+    <div class="toolbar">
+      <nav id="crumbs" class="crumbs"></nav>
+      <div class="actions">
+        <button id="btn-view" title="Đổi kiểu hiển thị">▦ Lưới</button>
+      </div>
+    </div>
+    <div class="dropzone">
+      <table class="files">
+        <thead><tr><th>Tên</th><th class="num">Kích thước</th><th>Ngày</th><th></th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+      <div id="grid" class="grid" hidden></div>
+      <p id="empty" class="empty" hidden>Thư mục trống.</p>
+    </div>
+  </main>
+
+  <section id="share-missing" class="card narrow" hidden>
+    <h1>Link không còn hiệu lực</h1>
+    <p class="muted">Link này không tồn tại, đã hết hạn hoặc đã bị chủ sở hữu thu hồi.</p>
+  </section>
+
+  <script src="/share.js"></script>
+</body>
+</html>
