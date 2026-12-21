@@ -317,13 +317,18 @@ def create_app(data_dir: Path | None = None, env_file: Path | None = None,
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        try:
-            await rt.ensure_ready()
-        except HTTPException:
-            pass
-        except Exception:  # noqa: BLE001
-            log.warning("Không khởi tạo được kho lưu trữ", exc_info=True)
+        async def init() -> None:
+            try:
+                await rt.ensure_ready()
+                log.info("Đã kết nối kho lưu trữ Telegram")
+            except HTTPException as e:
+                log.warning("Chưa kết nối được Telegram: %s", e.detail)
+            except Exception:  # noqa: BLE001
+                log.warning("Không khởi tạo được kho lưu trữ", exc_info=True)
+        # Kết nối Telegram chạy nền để máy chủ mở cổng ngay (Render chờ cổng mở mới coi là chạy).
+        init_task = asyncio.create_task(init())
         yield
+        init_task.cancel()
         await rt.shutdown()
 
     app = FastAPI(title="TGDrive Lite", lifespan=lifespan)

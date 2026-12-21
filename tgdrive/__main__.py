@@ -17,10 +17,28 @@ import uvicorn
 from . import config
 from .app import create_app
 
-# Trên máy chủ (Render…): TGDRIVE_HOST=0.0.0.0, cổng lấy từ biến PORT mà Render cấp.
-HOST = os.environ.get("TGDRIVE_HOST", "127.0.0.1")
-PORT = int(os.environ.get("PORT") or os.environ.get("TGDRIVE_PORT", "8765"))
-LOCAL = HOST in ("127.0.0.1", "localhost")
+REQUIRED_ON_SERVER = ("TGDRIVE_PASSWORD", "TGDRIVE_SECRET", "TG_API_ID", "TG_API_HASH", "TG_SESSION")
+
+
+def server_settings(env) -> tuple[str, int, bool]:
+    """(host, port, chạy trên máy cá nhân?). Trên Render (có biến RENDER) tự mở 0.0.0.0 và cổng PORT."""
+    host = env.get("TGDRIVE_HOST") or ("0.0.0.0" if env.get("RENDER") else "127.0.0.1")
+    port = int(env.get("PORT") or env.get("TGDRIVE_PORT") or 8765)
+    return host, port, host in ("127.0.0.1", "localhost")
+
+
+def server_problem(env, local: bool) -> str | None:
+    """Mở ra Internet mà thiếu mật khẩu = ai cũng vào được Telegram của bạn: không cho chạy."""
+    if local:
+        return None
+    missing = [k for k in REQUIRED_ON_SERVER if not env.get(k, "").strip()]
+    if missing:
+        return ("Chạy trên máy chủ nhưng thiếu biến môi trường: " + ", ".join(missing) +
+                ". Thêm chúng ở mục Environment trên Render rồi deploy lại.")
+    return None
+
+
+HOST, PORT, LOCAL = server_settings(os.environ)
 
 
 def new_session() -> None:
@@ -66,6 +84,10 @@ def main() -> None:
     if sys.argv[1:2] == ["new-session"]:
         return new_session()
     # Kiểm tra trước khi khởi tạo: bản thứ hai không được đụng vào data/tmp của bản đang chạy.
+    problem = None if os.environ.get("TGDRIVE_FAKE") == "1" else server_problem(os.environ, LOCAL)
+    if problem:
+        print(problem, file=sys.stderr, flush=True)
+        sys.exit(1)
     if LOCAL and port_in_use(HOST, PORT):
         print(f"TGDrive đang chạy sẵn ở http://{HOST}:{PORT} (có thể là bản cũ ở một cửa sổ Terminal khác).\n"
               "Hãy tắt bản đó (Ctrl+C trong cửa sổ của nó) rồi chạy lại.", file=sys.stderr)
