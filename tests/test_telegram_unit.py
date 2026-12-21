@@ -126,3 +126,15 @@ async def test_wrong_code_message():
     with pytest.raises(LoginError, match="Mã không đúng"):
         await s.sign_in_code("1")
     assert s.login_stage() == "code"
+
+
+async def test_password_flood_message():
+    from telethon.errors import PhonePasswordFloodError
+    s, c = _session()
+    c.send_code_request = None
+
+    async def boom(phone):
+        raise PhonePasswordFloodError(request=None)
+    c.send_code_request = boom
+    with pytest.raises(LoginError, match="tạm khoá đăng nhập"):
+        await s.send_code("+84123")

@@ -164,7 +164,9 @@ def _login_message(e: Exception) -> str:
                                      "Telegram (tin nhắn từ tài khoản \"Telegram\"), hoặc chờ vài giờ rồi thử lại."),
         (E.PhoneNumberInvalidError, "Số điện thoại không hợp lệ. Nhập kèm mã quốc gia, ví dụ +84…"),
         (E.PhoneNumberBannedError, "Số điện thoại này đã bị Telegram khoá."),
-        (E.PhoneNumberFloodError, "Telegram tạm chặn vì thử quá nhiều lần. Hãy chờ rồi thử lại."),
+        (E.PhoneNumberFloodError, "Telegram tạm chặn vì xin mã quá nhiều lần. Hãy chờ vài giờ rồi thử lại."),
+        (E.PhonePasswordFloodError, "Telegram tạm khoá đăng nhập cho số này vì thử quá nhiều lần. "
+                                    "Hãy chờ vài giờ (có thể đến 24 giờ) rồi thử lại, đừng bấm thêm."),
         (E.PhoneCodeInvalidError, "Mã không đúng. Kiểm tra lại mã trong ứng dụng Telegram."),
         (E.PhoneCodeEmptyError, "Chưa nhập mã."),
         (E.PhoneCodeExpiredError, "Mã đã hết hạn. Bấm \"Gửi lại mã\" để nhận mã mới."),
