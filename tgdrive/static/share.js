@@ -36,6 +36,30 @@ function fileIcon(name) {
 }
 const dlUrl = (f) => `${base}/files/${f.id}/download`;
 
+// ---- các hàm trình xem (viewer.js) cần ----
+const KINDS = {
+  image: IMAGE, video: VIDEO, audio: ["mp3", "m4a", "ogg", "opus", "flac", "wav", "aac"], pdf: ["pdf"],
+  text: ["txt", "md", "log", "csv", "json", "xml", "yml", "yaml", "ini", "cfg", "py", "js", "ts", "html", "css",
+         "sql", "sh", "bat", "ps1", "java", "c", "cpp", "h", "cs", "go", "rs", "php", "rb", "srt", "vtt"],
+};
+function kindOf(name) {
+  const ext = extOf(name);
+  for (const [k, exts] of Object.entries(KINDS)) if (exts.includes(ext)) return k;
+  return "other";
+}
+const hasThumb = (f) => kindOf(f.name) === "image" || kindOf(f.name) === "video";
+const thumbUrl = (f) => `${base}/files/${f.id}/thumb`;
+const streamUrl = (f) => `${base}/files/${f.id}/stream`;
+function download(f) {
+  const a = el("a", { href: dlUrl(f), download: f.name });
+  document.body.append(a); a.click(); a.remove();
+}
+function toast(msg) {
+  const t = $("#toast");
+  t.textContent = msg; t.className = "toast"; t.hidden = false;
+  clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), 3500);
+}
+
 function thumbBox(f) {
   const box = el("div", { class: "thumb" });
   const icon = el("span", { class: "big-icon" }, fileIcon(f.name));
@@ -52,7 +76,8 @@ function thumbBox(f) {
 }
 
 const dlButton = (f, text = "⬇") =>
-  el("a", { class: "btn-dl", href: dlUrl(f), download: f.name, title: `Tải xuống ${f.name}` }, text);
+  el("a", { class: "btn-dl", href: dlUrl(f), download: f.name, title: `Tải xuống ${f.name}`,
+            onclick: (e) => e.stopPropagation() }, text);
 
 async function load() {
   const url = `${base}/list` + (state.folderId != null ? `?folder_id=${state.folderId}` : "");
@@ -70,6 +95,9 @@ async function load() {
   $("#share-title").textContent = data.name;
   document.title = data.name;
   state.data = data;
+  state.files = data.files;                       // danh sách cho trình xem (←/→)
+  state.lastPath = [{ name: data.name }, ...data.path];
+  state.rootName = data.name;
   renderCrumbs(data);
   render();
 }
@@ -100,7 +128,7 @@ function render() {
         el("div", { class: "tname" }, f.name)));
     }
     for (const f of files) {
-      tiles.append(el("div", { class: "tile", title: `${f.name} · ${fmtSize(f.size)}` },
+      tiles.append(el("div", { class: "tile", title: `${f.name} · ${fmtSize(f.size)}`, onclick: () => openViewer(f) },
         thumbBox(f), el("div", { class: "tname" }, f.name),
         el("div", { class: "tdl" }, dlButton(f, "⬇ Tải xuống"))));
     }
@@ -114,7 +142,7 @@ function render() {
     for (const f of files) {
       rows.append(el("tr", {},
         el("td", {}, el("div", { class: "name" }, el("span", { class: "icon" }, fileIcon(f.name)),
-          el("span", {}, f.name))),
+          el("a", { href: "#", title: "Xem", onclick: (e) => { e.preventDefault(); openViewer(f); } }, f.name))),
         el("td", { class: "num" }, fmtSize(f.size)),
         el("td", { class: "date" }, fmtDate(f.created_at)),
         el("td", { class: "ops" }, dlButton(f))));

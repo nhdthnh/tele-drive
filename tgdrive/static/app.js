@@ -250,6 +250,7 @@ function kindOf(name) {
 }
 const hasThumb = (f) => !f.encrypted && (kindOf(f.name) === "image" || kindOf(f.name) === "video");
 const thumbUrl = (f) => `/api/files/${f.id}/thumb`;
+const streamUrl = (f) => `/api/files/${f.id}/stream`;
 
 // ---------- chế độ xem ----------
 state.view = localStorage.getItem("tgd-view") === "grid" ? "grid" : "list";

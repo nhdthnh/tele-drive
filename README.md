@@ -28,6 +28,8 @@ Dùng tài khoản Telegram của bạn làm kho lưu trữ cloud cá nhân. Ý 
   (không hết hạn / 1 / 7 / 30 ngày) → **Tạo link** → **Chép link**.
 - Người nhận mở link `…/s/<mã>` mà **không cần đăng nhập** và chỉ thấy đúng mục được chia sẻ: tên file,
   ảnh thu nhỏ, nút **Tải xuống**, đổi kiểu xem lưới / danh sách, và các thư mục con nếu chia sẻ thư mục.
+  Bấm vào file để **xem trước** toàn màn hình (ảnh, video, nhạc, PDF, văn bản) như trong app, có `←` `→`,
+  trình chiếu ảnh và nút tải xuống.
   Không thấy gì khác trong Drive, không sửa / xoá / tải lên được.
 - File mã hoá bằng mật khẩu không chia sẻ được, và bị ẩn khi nằm trong thư mục được chia sẻ.
 - Quản lý và **thu hồi** link ở nút **🔗 Đã chia sẻ** trên thanh công cụ. Xoá file / thư mục thì link

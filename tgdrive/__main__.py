@@ -10,6 +10,7 @@ import os
 import socket
 import sys
 import threading
+import time
 import webbrowser
 
 import uvicorn
@@ -100,6 +101,9 @@ def main() -> None:
         env.write_text("TG_API_ID=1\nTG_API_HASH=fake\n", encoding="utf-8")
         # chế độ máy chủ giả (có TGDRIVE_PASSWORD): coi như Telegram đã đăng nhập sẵn
         session = FakeSession(authorized=bool(os.environ.get("TGDRIVE_PASSWORD")), needs_password=True)
+        # kênh giả nằm trong bộ nhớ: đánh số tin nhắn theo thời gian để không trùng với số mà danh mục
+        # trên đĩa còn nhớ từ lần chạy trước (Telegram thật không bao giờ dùng lại số tin nhắn)
+        session.backend._next = int(time.time() * 1000) % 2_000_000_000
         app = create_app(data_dir=data, env_file=env, session_factory=lambda *a: session)
     else:
         app = create_app(backup_delay=float(os.environ.get("TGDRIVE_BACKUP_DELAY", "30")))

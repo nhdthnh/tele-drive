@@ -1,5 +1,7 @@
 "use strict";
-// Trình xem toàn màn hình: ảnh, video, nhạc, PDF, văn bản. Dùng các hàm chung trong app.js.
+// Trình xem toàn màn hình: ảnh, video, nhạc, PDF, văn bản.
+// Dùng chung cho app chính (app.js) và trang chia sẻ (share.js). Trang nạp viewer.js phải có sẵn:
+// $, el, state, kindOf, fileIcon, fmtSize, fmtDate, hasThumb, thumbUrl, streamUrl, download, toast.
 
 const viewer = {
   list: [],          // các file trong thư mục lúc mở
@@ -60,7 +62,7 @@ function showItem(i) {
   stage.className = "v-stage";
   stage.replaceChildren();
   if (f.encrypted) return showEncrypted(f);
-  renderMedia(f, `/api/files/${f.id}/stream`);
+  renderMedia(f, streamUrl(f));
 }
 
 // ---------- hiển thị theo loại ----------
@@ -178,7 +180,7 @@ async function showEncrypted(f) {
 
 // ---------- thông tin ----------
 function renderInfo(f) {
-  const where = (state.lastPath || []).map((p) => p.name).join(" / ") || "Drive";
+  const where = (state.lastPath || []).map((p) => p.name).join(" / ") || state.rootName || "Drive";
   const rows = [
     ["Tên", f.name], ["Kích thước", fmtSize(f.size)], ["Ngày tải lên", fmtDate(f.created_at)],
     ["Thư mục", where], ["Mã hoá", f.encrypted ? "Có 🔒" : "Không"],
@@ -239,7 +241,7 @@ $("#v-dl").addEventListener("click", () => download(current()));
 $("#v-stage").addEventListener("click", (e) => { if (e.target.id === "v-stage") closeViewer(); });
 
 document.addEventListener("keydown", (e) => {
-  if ($("#viewer").hidden || $("#dlg").open) return;
+  if ($("#viewer").hidden || $("#dlg")?.open) return;
   const media = e.target.closest?.("video, audio");
   if (e.key === "Escape") closeViewer();
   else if (e.key === "ArrowLeft" && !media) { stopSlideshow(); go(-1); }

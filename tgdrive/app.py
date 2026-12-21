@@ -773,6 +773,12 @@ def create_app(data_dir: Path | None = None, env_file: Path | None = None,
         entry = _public_file(svc, token, file_id)
         return _stream(svc, entry, request, f"attachment; filename*=utf-8''{quote(entry.name)}")
 
+    @app.get("/api/public/{token}/files/{file_id}/stream")
+    async def public_stream(token: str, file_id: int, request: Request):
+        svc = await rt.ensure_ready()
+        entry = _public_file(svc, token, file_id)
+        return _stream(svc, entry, request, inline_disposition(entry.name))
+
     @app.get("/api/public/{token}/files/{file_id}/thumb")
     async def public_thumb(token: str, file_id: int):
         svc = await rt.ensure_ready()

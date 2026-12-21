@@ -196,3 +196,15 @@ async def test_public_works_without_login_in_server_mode(make):
         assert (await c.get(f"/api/public/{tok}/list")).status_code == 200
         assert (await c.get(f"/api/public/{tok}/files/{ids['a1']}/download")).status_code == 200
         assert (await c.get(f"/s/{tok}")).status_code == 200
+
+
+async def test_public_stream_inline_with_range_and_scope(make):
+    async with make() as c:
+        a, b, k, ids = await _setup(c)
+        tok = (await c.post("/api/shares", json={"kind": "folder", "id": a})).json()["token"]
+        r = await c.get(f"/api/public/{tok}/files/{ids['a1']}/stream", headers={"Range": "bytes=4-7"})
+        assert r.status_code == 206 and r.content == b"dung"
+        assert r.headers["content-disposition"].startswith("inline")
+        assert r.headers["content-type"].startswith("text/plain")
+        for fid in (ids["k"], ids["enc"]):
+            assert (await c.get(f"/api/public/{tok}/files/{fid}/stream")).status_code == 404
