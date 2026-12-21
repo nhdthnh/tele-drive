@@ -1,0 +1,396 @@
+"""Server web FastAPI: REST API + giao diện tĩnh. Chỉ dành cho 127.0.0.1."""
+from __future__ import annotations
+
+import asyncio
+import logging
+import secrets
+import shutil
+import time
+from contextlib import asynccontextmanager
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any, Callable
+
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+from starlette.background import BackgroundTask
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from . import config
+from .catalog import Catalog, NotFound
+from .crypto import WrongPassword
+from .jobs import Job, JobManager
+from .service import DriveService, IntegrityError, restore_catalog_if_missing
+
+log = logging.getLogger(__name__)
+STATIC_DIR = Path(__file__).parent / "static"
+DOWNLOAD_TTL = 3600
+ALLOWED_HOSTS = ["127.0.0.1", "localhost"]
+
+
+def _default_session_factory(api_id: int, api_hash: str, session_path: Path) -> Any:
+    from .telegram import TelegramSession
+    return TelegramSession(api_id, api_hash, session_path)
+
+
+def _describe_error(e: BaseException) -> str:
+    if isinstance(e, WrongPassword):
+        return "Sai mật khẩu"
+    if isinstance(e, IntegrityError):
+        return "Dữ liệu trên Telegram bị hỏng hoặc thiếu"
+    return str(e) or e.__class__.__name__
+
+
+@dataclass
+class Runtime:
+    data_dir: Path
+    env_file: Path
+    session_factory: Callable[..., Any]
+    backup_delay: float
+    session: Any = None
+    catalog: Catalog | None = None
+    service: DriveService | None = None
+    jobs: JobManager = field(default_factory=JobManager)
+    downloads: dict[str, tuple[Path, str, float]] = field(default_factory=dict)
+    backup_event: asyncio.Event | None = None
+    backup_task: asyncio.Task | None = None
+    ready_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+    @property
+    def tmp_dir(self) -> Path:
+        return self.data_dir / "tmp"
+
+    @property
+    def db_path(self) -> Path:
+        return self.data_dir / "catalog.db"
+
+    def get_session(self) -> Any:
+        if self.session is None:
+            api = config.load_api(self.env_file)
+            if api is None:
+                return None
+            self.session = self.session_factory(api[0], api[1], self.data_dir / "tgdrive.session")
+        return self.session
+
+    async def ensure_ready(self) -> DriveService:
+        if self.service:
+            return self.service
+        async with self.ready_lock:
+            if self.service:
+                return self.service
+            session = self.get_session()
+            if session is None:
+                raise HTTPException(401, "Chưa cấu hình api_id / api_hash")
+            if not await session.is_authorized():
+                raise HTTPException(401, "Chưa đăng nhập Telegram")
+            channel_id = None
+            if self.db_path.exists():
+                tmp_cat = Catalog(self.db_path)
+                cid = tmp_cat.get_meta("channel_id")
+                tmp_cat.close()
+                channel_id = int(cid) if cid else None
+            backend = await session.storage(channel_id)
+            if await restore_catalog_if_missing(backend, self.db_path):
+                log.info("Đã khôi phục danh mục từ Telegram")
+            catalog = Catalog(self.db_path)
+            catalog.set_meta("channel_id", str(backend.channel_id), notify=False)
+            service = DriveService(catalog, backend, self.tmp_dir)
+            await service.cleanup_stale()
+            self.backup_event = asyncio.Event()
+            loop = asyncio.get_running_loop()
+            catalog.on_change = lambda: loop.call_soon_threadsafe(self.backup_event.set)
+            self.backup_task = asyncio.create_task(self._backup_loop())
+            self.catalog, self.service = catalog, service
+            return service
+
+    async def _backup_loop(self) -> None:
+        assert self.backup_event
+        while True:
+            await self.backup_event.wait()
+            await asyncio.sleep(self.backup_delay)
+            self.backup_event.clear()
+            try:
+                await self.service.backup_catalog()  # type: ignore[union-attr]
+            except Exception:  # noqa: BLE001
+                log.warning("Sao lưu danh mục thất bại, sẽ thử lại lần thay đổi sau", exc_info=True)
+
+    async def shutdown(self) -> None:
+        await self.jobs.wait_all()
+        if self.backup_task:
+            self.backup_task.cancel()
+            if self.backup_event and self.backup_event.is_set() and self.service:
+                try:
+                    await self.service.backup_catalog()
+                except Exception:  # noqa: BLE001
+                    log.warning("Sao lưu cuối cùng thất bại", exc_info=True)
+        if self.session:
+            await self.session.disconnect()
+
+    def purge_downloads(self) -> None:
+        now = time.time()
+        for token, (path, _, exp) in list(self.downloads.items()):
+            if exp < now:
+                path.unlink(missing_ok=True)
+                del self.downloads[token]
+
+
+class ConfigIn(BaseModel):
+    api_id: int
+    api_hash: str
+
+
+class PhoneIn(BaseModel):
+    phone: str
+
+
+class CodeIn(BaseModel):
+    code: str
+
+
+class PasswordIn(BaseModel):
+    password: str
+
+
+class FolderIn(BaseModel):
+    name: str
+    parent_id: int | None = None
+
+
+class FolderPatch(BaseModel):
+    name: str | None = None
+    parent_id: int | None = None
+    move: bool = False  # true = đổi parent_id (kể cả về None = thư mục gốc)
+
+
+class FilePatch(BaseModel):
+    name: str | None = None
+    folder_id: int | None = None
+    move: bool = False
+
+
+class PrepareIn(BaseModel):
+    password: str | None = None
+
+
+def create_app(data_dir: Path | None = None, env_file: Path | None = None,
+               session_factory: Callable[..., Any] | None = None,
+               backup_delay: float = 30.0) -> FastAPI:
+    rt = Runtime(Path(data_dir or config.DATA_DIR), Path(env_file or config.ENV_FILE),
+                 session_factory or _default_session_factory, backup_delay)
+    rt.data_dir.mkdir(parents=True, exist_ok=True)
+    shutil.rmtree(rt.tmp_dir, ignore_errors=True)
+    rt.tmp_dir.mkdir(parents=True, exist_ok=True)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        try:
+            await rt.ensure_ready()
+        except HTTPException:
+            pass
+        except Exception:  # noqa: BLE001
+            log.warning("Không khởi tạo được kho lưu trữ", exc_info=True)
+        yield
+        await rt.shutdown()
+
+    app = FastAPI(title="TGDrive Lite", lifespan=lifespan)
+    app.state.rt = rt
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=ALLOWED_HOSTS)
+
+    @app.middleware("http")
+    async def require_custom_header(request: Request, call_next):
+        # Header tuỳ chỉnh buộc trình duyệt gửi preflight CORS (mà server không cho phép),
+        # nên trang web lạ không thể gửi lệnh ghi tới API này.
+        if request.method not in ("GET", "HEAD", "OPTIONS") and request.headers.get("x-tgdrive") != "1":
+            return JSONResponse({"detail": "Thiếu header X-TGDrive"}, status_code=403)
+        return await call_next(request)
+
+    @app.exception_handler(NotFound)
+    async def _nf(_: Request, e: NotFound):
+        return JSONResponse({"detail": "Không tìm thấy"}, status_code=404)
+
+    @app.exception_handler(ValueError)
+    async def _ve(_: Request, e: ValueError):
+        return JSONResponse({"detail": str(e)}, status_code=400)
+
+    def svc_now() -> DriveService:
+        if not rt.service:
+            raise HTTPException(401, "Chưa đăng nhập Telegram")
+        return rt.service
+
+    # ---- setup & login ---------------------------------------------------
+    @app.get("/api/status")
+    async def status():
+        session = rt.get_session()
+        authorized = bool(session) and await session.is_authorized()
+        return {"configured": session is not None, "authorized": authorized}
+
+    @app.post("/api/config")
+    async def set_config(body: ConfigIn):
+        if not body.api_hash.strip():
+            raise ValueError("api_hash không được để trống")
+        config.save_api(body.api_id, body.api_hash, rt.env_file)
+        if rt.session:
+            await rt.session.disconnect()
+        rt.session = None
+        return {"ok": True}
+
+    def _session():
+        s = rt.get_session()
+        if s is None:
+            raise HTTPException(400, "Chưa cấu hình api_id / api_hash")
+        return s
+
+    async def _login(coro):
+        try:
+            return await coro
+        except HTTPException:
+            raise
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(400, _describe_error(e)) from e
+
+    @app.post("/api/login/send-code")
+    async def send_code(body: PhoneIn):
+        await _login(_session().send_code(body.phone))
+        return {"ok": True}
+
+    @app.post("/api/login/code")
+    async def login_code(body: CodeIn):
+        result = await _login(_session().sign_in_code(body.code))
+        if result == "ok":
+            await rt.ensure_ready()
+        return {"result": result}
+
+    @app.post("/api/login/password")
+    async def login_password(body: PasswordIn):
+        await _login(_session().sign_in_password(body.password))
+        await rt.ensure_ready()
+        return {"result": "ok"}
+
+    # ---- browsing --------------------------------------------------------
+    @app.get("/api/list")
+    async def list_folder(folder_id: int | None = None):
+        svc = await rt.ensure_ready()
+        folders, files = svc.catalog.list_folder(folder_id)
+        return {
+            "folders": [asdict(f) for f in folders],
+            "files": [asdict(f) for f in files],
+            "path": [{"id": f.id, "name": f.name} for f in svc.catalog.folder_path(folder_id)],
+        }
+
+    @app.get("/api/search")
+    async def search(q: str):
+        svc = await rt.ensure_ready()
+        return [asdict(f) for f in svc.catalog.search(q)]
+
+    @app.get("/api/folders/all")
+    async def all_folders():
+        svc = await rt.ensure_ready()
+        out, stack = [], [(None, "")]
+        while stack:
+            fid, prefix = stack.pop()
+            for f in svc.catalog.list_folder(fid)[0]:
+                path = f"{prefix}{f.name}"
+                out.append({"id": f.id, "path": path})
+                stack.append((f.id, path + "/"))
+        return sorted(out, key=lambda f: f["path"].casefold())
+
+    # ---- folders ---------------------------------------------------------
+    @app.post("/api/folders")
+    async def create_folder(body: FolderIn):
+        svc = await rt.ensure_ready()
+        return asdict(svc.catalog.create_folder(body.name, body.parent_id))
+
+    @app.patch("/api/folders/{folder_id}")
+    async def patch_folder(folder_id: int, body: FolderPatch):
+        svc = await rt.ensure_ready()
+        if body.name is not None:
+            svc.catalog.rename_folder(folder_id, body.name)
+        if body.move or body.parent_id is not None:
+            svc.catalog.move_folder(folder_id, body.parent_id)
+        return asdict(svc.catalog.get_folder(folder_id))
+
+    @app.delete("/api/folders/{folder_id}")
+    async def delete_folder(folder_id: int):
+        svc = await rt.ensure_ready()
+        await svc.delete_folder(folder_id)
+        return {"ok": True}
+
+    # ---- files -----------------------------------------------------------
+    @app.post("/api/upload")
+    async def upload(file: UploadFile = File(...), folder_id: int | None = Form(None),
+                     password: str | None = Form(None)):
+        svc = await rt.ensure_ready()
+        if folder_id is not None:
+            svc.catalog.get_folder(folder_id)
+        name = Path(file.filename or "file").name
+        tmp = rt.tmp_dir / f"up_{secrets.token_hex(8)}"
+        size = 0
+        with open(tmp, "wb") as out:
+            while chunk := await file.read(1024 * 1024):
+                out.write(chunk)
+                size += len(chunk)
+
+        async def work(job: Job) -> None:
+            def progress(done: int, total: int) -> None:
+                job.done, job.total = done, total
+            try:
+                await svc.upload(tmp, folder_id, name, password or None, progress)
+            finally:
+                tmp.unlink(missing_ok=True)
+
+        job = rt.jobs.start("upload", name, size, work, _describe_error)
+        return {"job_id": job.id}
+
+    @app.get("/api/jobs")
+    async def jobs():
+        return rt.jobs.list()
+
+    @app.patch("/api/files/{file_id}")
+    async def patch_file(file_id: int, body: FilePatch):
+        svc = await rt.ensure_ready()
+        if body.name is not None:
+            svc.catalog.rename_file(file_id, body.name)
+        if body.move or body.folder_id is not None:
+            svc.catalog.move_file(file_id, body.folder_id)
+        return asdict(svc.catalog.get_file(file_id))
+
+    @app.delete("/api/files/{file_id}")
+    async def delete_file(file_id: int):
+        svc = await rt.ensure_ready()
+        await svc.delete_file(file_id)
+        return {"ok": True}
+
+    @app.post("/api/files/{file_id}/prepare")
+    async def prepare(file_id: int, body: PrepareIn):
+        svc = await rt.ensure_ready()
+        entry = svc.catalog.get_file(file_id)
+        if entry.status != "ready":
+            raise NotFound(file_id)
+        rt.purge_downloads()
+
+        async def work(job: Job) -> None:
+            def progress(done: int, total: int) -> None:
+                job.done, job.total = done, total
+            token = secrets.token_hex(16)
+            dest = rt.tmp_dir / f"dl_{token}"
+            await svc.download(file_id, dest, body.password, progress)
+            rt.downloads[token] = (dest, entry.name, time.time() + DOWNLOAD_TTL)
+            job.token = token
+
+        job = rt.jobs.start("download", entry.name, entry.size, work, _describe_error)
+        return {"job_id": job.id}
+
+    @app.get("/api/downloads/{token}")
+    async def get_download(token: str):
+        item = rt.downloads.pop(token, None)
+        if not item or not item[0].exists():
+            raise HTTPException(404, "Link tải đã hết hạn")
+        path, name, _ = item
+        return FileResponse(path, filename=name, media_type="application/octet-stream",
+                            background=BackgroundTask(path.unlink, missing_ok=True))
+
+    if STATIC_DIR.exists():
+        app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")
+    return app

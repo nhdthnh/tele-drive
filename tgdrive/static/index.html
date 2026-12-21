@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TGDrive Lite</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo">☁</span> TGDrive Lite</div>
+    <input id="search" type="search" placeholder="Tìm file theo tên…" hidden>
+  </header>
+
+  <!-- Thiết lập api_id / api_hash -->
+  <section id="view-setup" class="card narrow" hidden>
+    <h1>Thiết lập lần đầu</h1>
+    <p>Đăng nhập <a href="https://my.telegram.org" target="_blank" rel="noopener">my.telegram.org</a>,
+      mở <b>API development tools</b>, tạo một ứng dụng rồi chép <code>api_id</code> và <code>api_hash</code> vào đây.</p>
+    <form id="form-setup">
+      <label>api_id <input name="api_id" inputmode="numeric" required></label>
+      <label>api_hash <input name="api_hash" required autocomplete="off"></label>
+      <button class="primary">Lưu</button>
+    </form>
+    <p class="muted">Hai giá trị này chỉ được lưu trong file <code>.env</code> trên máy bạn.</p>
+  </section>
+
+  <!-- Đăng nhập -->
+  <section id="view-login" class="card narrow" hidden>
+    <h1>Đăng nhập Telegram</h1>
+    <form id="form-phone">
+      <label>Số điện thoại (kèm mã quốc gia) <input name="phone" placeholder="+84…" required autocomplete="tel"></label>
+      <button class="primary">Gửi mã</button>
+    </form>
+    <form id="form-code" hidden>
+      <label>Mã Telegram vừa gửi cho bạn <input name="code" inputmode="numeric" required autocomplete="one-time-code"></label>
+      <button class="primary">Đăng nhập</button>
+    </form>
+    <form id="form-2fa" hidden>
+      <label>Mật khẩu 2 lớp (cloud password) <input name="password" type="password" required></label>
+      <button class="primary">Xác nhận</button>
+    </form>
+    <p class="muted">Phiên đăng nhập chỉ được lưu trên máy này.</p>
+  </section>
+
+  <!-- Màn hình chính -->
+  <main id="view-drive" hidden>
+    <div class="toolbar">
+      <nav id="crumbs" class="crumbs"></nav>
+      <div class="actions">
+        <button id="btn-newfolder">＋ Thư mục mới</button>
+        <label class="encrypt"><input type="checkbox" id="chk-encrypt"> Mã hoá bằng mật khẩu</label>
+        <button id="btn-upload" class="primary">⬆ Tải lên</button>
+        <input id="file-input" type="file" multiple hidden>
+      </div>
+    </div>
+    <div id="dropzone" class="dropzone">
+      <table class="files">
+        <thead><tr><th>Tên</th><th class="num">Kích thước</th><th>Ngày</th><th></th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+      <p id="empty" class="empty" hidden>Thư mục trống. Kéo thả file vào đây để tải lên.</p>
+      <div class="drop-hint">Thả file để tải lên</div>
+    </div>
+  </main>
+
+  <aside id="jobs" class="jobs" hidden>
+    <h2>Tiến độ</h2>
+    <ul id="job-list"></ul>
+  </aside>
+
+  <dialog id="dlg">
+    <form method="dialog" id="dlg-form">
+      <h3 id="dlg-title"></h3>
+      <div id="dlg-body"></div>
+      <menu>
+        <button value="cancel" formnovalidate>Huỷ</button>
+        <button value="ok" class="primary" id="dlg-ok">OK</button>
+      </menu>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="app.js"></script>
+</body>
+</html>

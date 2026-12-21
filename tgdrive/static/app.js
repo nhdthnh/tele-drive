@@ -1,0 +1,350 @@
+"use strict";
+
+const $ = (s) => document.querySelector(s);
+const state = { folderId: null, searching: false, pollTimer: null, seenJobs: new Set(), refreshOnDone: new Set() };
+
+// ---------- helpers ----------
+async function api(method, url, body, isForm = false) {
+  const opts = { method, headers: { "X-TGDrive": "1" } };
+  if (body !== undefined) {
+    if (isForm) opts.body = body;
+    else { opts.body = JSON.stringify(body); opts.headers["Content-Type"] = "application/json"; }
+  }
+  const r = await fetch(url, opts);
+  let data = null;
+  try { data = await r.json(); } catch { /* không phải JSON */ }
+  if (!r.ok) {
+    const msg = data && data.detail ? (typeof data.detail === "string" ? data.detail : "Dữ liệu không hợp lệ") : `Lỗi ${r.status}`;
+    const err = new Error(msg); err.status = r.status; throw err;
+  }
+  return data;
+}
+
+function toast(msg, isError = false) {
+  const t = $("#toast");
+  t.textContent = msg; t.className = "toast" + (isError ? " error" : ""); t.hidden = false;
+  clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), 3500);
+}
+
+function fmtSize(n) {
+  if (n < 1024) return n + " B";
+  const u = ["KB", "MB", "GB", "TB"]; let i = -1;
+  do { n /= 1024; i++; } while (n >= 1024 && i < u.length - 1);
+  return n.toFixed(n < 10 ? 1 : 0) + " " + u[i];
+}
+const fmtDate = (s) => new Date(s * 1000).toLocaleString("vi-VN", { dateStyle: "short", timeStyle: "short" });
+
+function el(tag, attrs = {}, ...children) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k === "class") e.className = v;
+    else e.setAttribute(k, v);
+  }
+  for (const c of children) e.append(c);
+  return e;
+}
+
+function fileIcon(name) {
+  const ext = name.split(".").pop().toLowerCase();
+  if (["jpg", "jpeg", "png", "gif", "webp", "heic", "bmp"].includes(ext)) return "🖼";
+  if (["mp4", "mkv", "mov", "avi", "webm"].includes(ext)) return "🎞";
+  if (["mp3", "wav", "flac", "m4a", "ogg"].includes(ext)) return "🎵";
+  if (["zip", "rar", "7z", "tar", "gz"].includes(ext)) return "🗜";
+  if (["pdf"].includes(ext)) return "📕";
+  return "📄";
+}
+
+// ---------- dialog ----------
+function dialog({ title, body = [], okText = "OK", danger = false }) {
+  return new Promise((resolve) => {
+    const d = $("#dlg");
+    $("#dlg-title").textContent = title;
+    const b = $("#dlg-body"); b.replaceChildren(...body);
+    const ok = $("#dlg-ok"); ok.textContent = okText;
+    ok.style.background = danger ? "var(--danger)" : ""; ok.style.borderColor = danger ? "var(--danger)" : "";
+    d.onclose = () => resolve(d.returnValue === "ok");
+    d.returnValue = "";
+    d.showModal();
+    const first = b.querySelector("input, select"); if (first) { first.focus(); first.select?.(); }
+  });
+}
+
+async function askText(title, label, value = "", type = "text") {
+  const input = el("input", { type, value, required: "" });
+  const ok = await dialog({ title, body: [el("label", {}, label, input)] });
+  return ok ? input.value : null;
+}
+
+// ---------- views ----------
+function show(view) {
+  for (const v of ["setup", "login", "drive"]) $("#view-" + v).hidden = v !== view;
+  $("#search").hidden = view !== "drive";
+}
+
+async function boot() {
+  try {
+    const s = await api("GET", "/api/status");
+    if (!s.configured) return show("setup");
+    if (!s.authorized) return show("login");
+    show("drive");
+    await refresh();
+    pollJobs();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+$("#form-setup").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const f = new FormData(ev.target);
+  try {
+    await api("POST", "/api/config", { api_id: Number(f.get("api_id")), api_hash: f.get("api_hash") });
+    boot();
+  } catch (e) { toast(e.message, true); }
+});
+
+async function withBusy(form, fn) {
+  const btn = form.querySelector("button"); btn.disabled = true;
+  try { await fn(); } catch (e) { toast(e.message, true); } finally { btn.disabled = false; }
+}
+
+$("#form-phone").addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  withBusy(ev.target, async () => {
+    await api("POST", "/api/login/send-code", { phone: new FormData(ev.target).get("phone") });
+    $("#form-phone").hidden = true; $("#form-code").hidden = false;
+    $("#form-code input").focus();
+    toast("Đã gửi mã. Kiểm tra ứng dụng Telegram của bạn.");
+  });
+});
+
+$("#form-code").addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  withBusy(ev.target, async () => {
+    const r = await api("POST", "/api/login/code", { code: new FormData(ev.target).get("code") });
+    if (r.result === "password_needed") {
+      $("#form-code").hidden = true; $("#form-2fa").hidden = false; $("#form-2fa input").focus();
+    } else boot();
+  });
+});
+
+$("#form-2fa").addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  withBusy(ev.target, async () => {
+    await api("POST", "/api/login/password", { password: new FormData(ev.target).get("password") });
+    ev.target.reset();
+    boot();
+  });
+});
+
+// ---------- listing ----------
+async function refresh() {
+  const q = $("#search").value.trim();
+  state.searching = !!q;
+  try {
+    if (q) {
+      const files = await api("GET", "/api/search?q=" + encodeURIComponent(q));
+      renderCrumbs([], true);
+      renderRows([], files);
+    } else {
+      const url = "/api/list" + (state.folderId != null ? "?folder_id=" + state.folderId : "");
+      const data = await api("GET", url);
+      renderCrumbs(data.path);
+      renderRows(data.folders, data.files);
+    }
+  } catch (e) {
+    if (e.status === 404 && state.folderId != null) { state.folderId = null; return refresh(); }
+    if (e.status === 401) return boot();
+    toast(e.message, true);
+  }
+}
+
+function renderCrumbs(path, searching = false) {
+  const c = $("#crumbs"); c.replaceChildren();
+  c.append(el("a", { href: "#", onclick: (e) => { e.preventDefault(); $("#search").value = ""; openFolder(null); } }, "🏠 Drive"));
+  if (searching) { c.append(el("span", { class: "sep" }, "›"), el("span", {}, "Kết quả tìm kiếm")); return; }
+  for (const p of path) {
+    c.append(el("span", { class: "sep" }, "›"),
+      el("a", { href: "#", onclick: (e) => { e.preventDefault(); openFolder(p.id); } }, p.name));
+  }
+}
+
+function openFolder(id) { state.folderId = id; refresh(); }
+
+function renderRows(folders, files) {
+  const rows = $("#rows"); rows.replaceChildren();
+  for (const f of folders) {
+    rows.append(el("tr", {},
+      el("td", {}, el("div", { class: "name" }, el("span", { class: "icon" }, "📁"),
+        el("a", { href: "#", onclick: (e) => { e.preventDefault(); openFolder(f.id); } }, f.name))),
+      el("td", { class: "num" }, "—"), el("td", { class: "date" }, ""),
+      el("td", { class: "ops" },
+        el("button", { class: "link", title: "Đổi tên", onclick: () => renameFolder(f) }, "✏️"),
+        el("button", { class: "link", title: "Di chuyển", onclick: () => moveItem("folder", f) }, "📂"),
+        el("button", { class: "link danger", title: "Xoá", onclick: () => deleteFolder(f) }, "🗑"))));
+  }
+  for (const f of files) {
+    const name = el("div", { class: "name" }, el("span", { class: "icon" }, fileIcon(f.name)),
+      el("a", { href: "#", title: "Tải về", onclick: (e) => { e.preventDefault(); download(f); } }, f.name));
+    if (f.encrypted) name.append(el("span", { class: "lock", title: "Đã mã hoá" }, "🔒"));
+    rows.append(el("tr", {},
+      el("td", {}, name),
+      el("td", { class: "num" }, fmtSize(f.size)),
+      el("td", { class: "date" }, fmtDate(f.created_at)),
+      el("td", { class: "ops" },
+        el("button", { class: "link", title: "Tải về", onclick: () => download(f) }, "⬇"),
+        el("button", { class: "link", title: "Đổi tên", onclick: () => renameFile(f) }, "✏️"),
+        el("button", { class: "link", title: "Di chuyển", onclick: () => moveItem("file", f) }, "📂"),
+        el("button", { class: "link danger", title: "Xoá", onclick: () => deleteFile(f) }, "🗑"))));
+  }
+  $("#empty").hidden = folders.length + files.length > 0;
+  $("#empty").textContent = state.searching ? "Không tìm thấy file nào." : "Thư mục trống. Kéo thả file vào đây để tải lên.";
+}
+
+let searchTimer;
+$("#search").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(refresh, 250); });
+
+// ---------- actions ----------
+async function run(fn, okMsg) {
+  try { await fn(); if (okMsg) toast(okMsg); } catch (e) { toast(e.message, true); }
+  refresh();
+}
+
+$("#btn-newfolder").addEventListener("click", async () => {
+  const name = await askText("Thư mục mới", "Tên thư mục");
+  if (name) run(() => api("POST", "/api/folders", { name, parent_id: state.folderId }));
+});
+
+async function renameFolder(f) {
+  const name = await askText("Đổi tên thư mục", "Tên mới", f.name);
+  if (name && name !== f.name) run(() => api("PATCH", `/api/folders/${f.id}`, { name }));
+}
+async function renameFile(f) {
+  const name = await askText("Đổi tên file", "Tên mới", f.name);
+  if (name && name !== f.name) run(() => api("PATCH", `/api/files/${f.id}`, { name }));
+}
+
+async function moveItem(kind, item) {
+  let folders;
+  try { folders = await api("GET", "/api/folders/all"); } catch (e) { return toast(e.message, true); }
+  const select = el("select", {}, el("option", { value: "" }, "🏠 Drive (thư mục gốc)"));
+  for (const f of folders) {
+    if (kind === "folder" && (f.id === item.id)) continue;
+    select.append(el("option", { value: String(f.id) }, f.path));
+  }
+  const ok = await dialog({ title: `Di chuyển “${item.name}”`, body: [el("label", {}, "Tới thư mục", select)], okText: "Di chuyển" });
+  if (!ok) return;
+  const target = select.value === "" ? null : Number(select.value);
+  if (kind === "folder") run(() => api("PATCH", `/api/folders/${item.id}`, { parent_id: target, move: true }), "Đã di chuyển");
+  else run(() => api("PATCH", `/api/files/${item.id}`, { folder_id: target, move: true }), "Đã di chuyển");
+}
+
+async function deleteFolder(f) {
+  const ok = await dialog({ title: "Xoá thư mục?", okText: "Xoá", danger: true,
+    body: [el("p", {}, `Xoá “${f.name}” cùng mọi file bên trong, cả trên Telegram. Không thể hoàn tác.`)] });
+  if (ok) run(() => api("DELETE", `/api/folders/${f.id}`), "Đã xoá");
+}
+async function deleteFile(f) {
+  const ok = await dialog({ title: "Xoá file?", okText: "Xoá", danger: true,
+    body: [el("p", {}, `Xoá “${f.name}” khỏi Telegram. Không thể hoàn tác.`)] });
+  if (ok) run(() => api("DELETE", `/api/files/${f.id}`), "Đã xoá");
+}
+
+async function download(f) {
+  let password = null;
+  if (f.encrypted) {
+    password = await askText("File đã mã hoá", "Nhập mật khẩu để giải mã", "", "password");
+    if (!password) return;
+  }
+  try {
+    const { job_id } = await api("POST", `/api/files/${f.id}/prepare`, { password });
+    state.seenJobs.add(job_id);
+    pollJobs(true);
+  } catch (e) { toast(e.message, true); }
+}
+
+// ---------- upload ----------
+$("#btn-upload").addEventListener("click", () => $("#file-input").click());
+$("#file-input").addEventListener("change", (ev) => { uploadFiles([...ev.target.files]); ev.target.value = ""; });
+
+async function uploadFiles(files) {
+  if (!files.length) return;
+  let password = null;
+  if ($("#chk-encrypt").checked) {
+    const p1 = el("input", { type: "password", required: "" });
+    const p2 = el("input", { type: "password", required: "" });
+    const ok = await dialog({ title: "Mật khẩu mã hoá", okText: "Tải lên", body: [
+      el("p", { class: "muted" }, "Mật khẩu không được lưu ở đâu cả. Quên mật khẩu là mất file."),
+      el("label", {}, "Mật khẩu", p1), el("label", {}, "Nhập lại", p2)] });
+    if (!ok) return;
+    if (p1.value !== p2.value) return toast("Hai mật khẩu không khớp", true);
+    password = p1.value;
+  }
+  const folderId = state.folderId;
+  for (const file of files) {
+    const fd = new FormData();
+    fd.append("file", file, file.name);
+    if (folderId != null) fd.append("folder_id", String(folderId));
+    if (password) fd.append("password", password);
+    showLocalUpload(file);
+    try {
+      const { job_id } = await api("POST", "/api/upload", fd, true);
+      state.seenJobs.add(job_id); state.refreshOnDone.add(job_id);
+      pollJobs(true);
+    } catch (e) { toast(`${file.name}: ${e.message}`, true); }
+    finally { hideLocalUpload(file); }
+  }
+}
+
+const localUploads = new Map();
+function showLocalUpload(file) {
+  const li = el("li", { class: "job" }, el("div", { class: "row" },
+    el("span", { class: "jname" }, "⬆ " + file.name), el("span", { class: "state" }, "Đang gửi tới server…")));
+  localUploads.set(file, li); $("#job-list").prepend(li); $("#jobs").hidden = false;
+}
+function hideLocalUpload(file) { localUploads.get(file)?.remove(); localUploads.delete(file); }
+
+const dz = $("#dropzone");
+dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("over"); });
+dz.addEventListener("dragleave", (e) => { if (!dz.contains(e.relatedTarget)) dz.classList.remove("over"); });
+dz.addEventListener("drop", (e) => {
+  e.preventDefault(); dz.classList.remove("over");
+  uploadFiles([...e.dataTransfer.files].filter((f) => f.size > 0 || f.type !== ""));
+});
+
+// ---------- jobs ----------
+const jobDone = new Set();
+async function pollJobs(force = false) {
+  clearTimeout(state.pollTimer);
+  let jobs = [];
+  try { jobs = await api("GET", "/api/jobs"); } catch { /* bỏ qua, thử lại sau */ }
+  const list = $("#job-list");
+  for (const li of [...list.children]) if (!li.dataset.local && li.dataset.id) li.remove();
+  const mine = jobs.filter((j) => state.seenJobs.has(j.id));
+  for (const j of mine) {
+    const label = j.state === "running" ? (j.total ? Math.floor((100 * j.done) / j.total) + "%" : "…")
+      : j.state === "done" ? "Xong" : "Lỗi: " + j.error;
+    const li = el("li", { class: "job " + j.state }, el("div", { class: "row" },
+      el("span", { class: "jname", title: j.name }, (j.kind === "upload" ? "⬆ " : "⬇ ") + j.name),
+      el("span", { class: "state" }, label)));
+    if (j.state === "running") li.append(el("progress", { max: String(j.total || 1), value: String(j.done) }));
+    li.dataset.id = j.id;
+    list.append(li);
+    if (j.state !== "running" && !jobDone.has(j.id)) {
+      jobDone.add(j.id);
+      if (j.kind === "download" && j.state === "done" && j.token) window.location.href = "/api/downloads/" + j.token;
+      if (j.kind === "download" && j.state === "error") toast(`${j.name}: ${j.error}`, true);
+      if (state.refreshOnDone.has(j.id)) refresh();
+    }
+  }
+  $("#jobs").hidden = list.children.length === 0;
+  const running = mine.some((j) => j.state === "running");
+  state.pollTimer = setTimeout(pollJobs, running || force ? 700 : 3000);
+}
+
+window.addEventListener("beforeunload", (e) => {
+  if (localUploads.size) { e.preventDefault(); e.returnValue = ""; }
+});
+
+boot();

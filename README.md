@@ -1,0 +1,83 @@
+# TGDrive Lite
+
+Dùng tài khoản Telegram của bạn làm kho lưu trữ cloud cá nhân. Ý tưởng lấy từ
+[Telegram-Drive](https://github.com/caamer20/Telegram-Drive), đây là bản gọn tự viết bằng Python.
+
+- Trang web chạy trên máy bạn (`http://127.0.0.1:8765`): kéo thả để tải lên, có thư mục, đổi tên, di chuyển, xoá, tìm kiếm.
+- File được lưu trong một **kênh Telegram riêng tư** tên `TGDrive Storage`, tự tạo ở lần đầu.
+- File lớn hơn 1,9 GB được tự cắt thành nhiều phần và tự ghép lại khi tải về.
+- Mỗi lần tải về đều kiểm tra lại SHA-256 để chắc chắn file còn nguyên vẹn.
+- Có thể **mã hoá** từng file bằng mật khẩu (AES-256-GCM, khoá sinh bằng scrypt) trước khi gửi lên Telegram.
+- Danh mục file (SQLite) tự được **sao lưu lên kênh**. Sang máy mới chỉ cần đăng nhập là khôi phục được.
+
+## Cài đặt
+
+Cần Python 3.11 trở lên.
+
+```powershell
+python -m venv .venv
+.venv\Scripts\python -m pip install -e .
+```
+
+> Nếu lệnh `venv` báo lỗi `ensurepip` (thường do đường dẫn thư mục quá dài trên Windows),
+> hãy tạo venv ở một đường dẫn ngắn hơn, ví dụ `C:\venvs\tgdrive`.
+
+## Lấy api_id và api_hash
+
+1. Đăng nhập [my.telegram.org](https://my.telegram.org) bằng số điện thoại Telegram của bạn.
+2. Mở **API development tools**, tạo một ứng dụng (tên tuỳ ý).
+3. Chép `api_id` và `api_hash`. Ở lần chạy đầu, trang web sẽ hỏi hai giá trị này và lưu vào file `.env`.
+
+## Chạy
+
+```powershell
+.venv\Scripts\python -m tgdrive
+```
+
+Trình duyệt sẽ tự mở `http://127.0.0.1:8765`. Lần đầu bạn nhập `api_id`/`api_hash`,
+rồi số điện thoại, mã Telegram gửi về, và mật khẩu 2 lớp nếu có.
+
+Muốn thử giao diện mà không đụng tới Telegram thật thì chạy chế độ giả.
+Ở chế độ này mã đăng nhập là `12345`, mật khẩu 2 lớp là `pw`, và dữ liệu chỉ nằm trong bộ nhớ:
+
+```powershell
+$env:TGDRIVE_FAKE = "1"; .venv\Scripts\python -m tgdrive
+```
+
+## Dữ liệu nằm ở đâu
+
+| Ở đâu | Nội dung |
+| --- | --- |
+| Kênh Telegram `TGDrive Storage` | Nội dung file và bản sao lưu danh mục (`#tgdrive-catalog`) |
+| `data/catalog.db` | Danh mục thư mục và file |
+| `data/tgdrive.session` | Phiên đăng nhập Telegram. **Giữ bí mật như mật khẩu.** |
+| `.env` | `TG_API_ID`, `TG_API_HASH` |
+
+## Giới hạn và lưu ý
+
+- **Đừng xoá hay sửa tin nhắn trong kênh `TGDrive Storage`**, và đừng đổi tên kênh. Nếu đổi tên, ở máy mới app sẽ không tìm thấy kênh cũ.
+- Telegram không cam kết giữ dữ liệu mãi mãi, và tài khoản bị khoá là mất hết.
+  **Với file quan trọng, hãy giữ thêm một bản sao lưu ở nơi khác.**
+- Quên mật khẩu mã hoá là mất file. Mật khẩu không được lưu ở bất kỳ đâu.
+- Tốc độ tải phụ thuộc vào giới hạn của Telegram. Khi Telegram yêu cầu chờ (FloodWait), app tự chờ rồi thử lại.
+- Khi tải lên, file được chép vào `data/tmp` trước, và với file mã hoá thì có thêm một bản đã mã hoá.
+  Ổ đĩa cần còn trống khoảng 2–3 lần dung lượng file.
+- Server chỉ nghe trên `127.0.0.1` nên máy khác trong mạng không truy cập được.
+- Chưa có: app điện thoại, phát video trực tiếp, đồng bộ thư mục, link chia sẻ.
+
+## Phát triển
+
+```powershell
+.venv\Scripts\python -m pip install -e ".[dev]"
+.venv\Scripts\python -m pytest -q
+```
+
+Cấu trúc:
+
+| File | Vai trò |
+| --- | --- |
+| `tgdrive/catalog.py` | Danh mục SQLite |
+| `tgdrive/chunking.py`, `tgdrive/crypto.py` | Cắt file, mã hoá |
+| `tgdrive/service.py` | Tải lên, tải về, xoá, sao lưu |
+| `tgdrive/telegram.py` | Telethon: đăng nhập và kênh lưu trữ |
+| `tgdrive/app.py`, `tgdrive/static/` | Server web và giao diện |
