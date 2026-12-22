@@ -11,7 +11,9 @@
     if (mode === "auto") document.documentElement.removeAttribute("data-theme");
     else document.documentElement.setAttribute("data-theme", mode);
     for (const b of document.querySelectorAll("[data-theme-toggle]")) {
-      b.textContent = LABEL[mode];
+      const icon = document.createElement("span"), text = document.createElement("span");
+      icon.textContent = LABEL[mode].slice(0, 1); text.className = "theme-label"; text.textContent = " " + LABEL[mode].slice(2);
+      b.replaceChildren(icon, text);
       b.title = "Giao diện: " + LABEL[mode].slice(2) + " (bấm để đổi)";
     }
   }

@@ -221,3 +221,33 @@ tr.item.sel td { background: color-mix(in srgb, var(--accent) 14%, transparent);
 .share-list { list-style: none; padding: 0; margin: 0; max-height: 50vh; overflow: auto; }
 .share-list li { display: flex; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .share-list li .n { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------- điện thoại ---------- */
+@media (max-width: 640px) {
+  .topbar { flex-wrap: wrap; gap: 8px; padding: 10px 12px; }
+  .brand { font-size: 16px; margin-right: auto; }
+  #search { order: 10; flex: 1 0 100%; max-width: none; margin-left: 0; }
+  .storage { flex: 0 0 auto; min-width: 96px; padding: 5px 8px; }
+  .theme-label { display: none; }
+  .icon-btn { padding: 6px 9px; }
+
+  main { padding: 12px 10px 120px; }
+  .toolbar { gap: 8px; }
+  .actions { gap: 6px; }
+  .actions button { padding: 7px 10px; font-size: 14px; }
+  .encrypt { font-size: 13px; }
+  #btn-upload { margin-left: auto; }
+
+  /* bảng file: mỗi dòng thành 2 tầng — tên ở trên, kích thước + thao tác ở dưới */
+  table.files, .files tbody { display: block; }
+  .files thead { display: none; }
+  .files tr { display: grid; grid-template-columns: 1fr auto; align-items: center;
+    border-bottom: 1px solid var(--line); }
+  .files tr:last-child { border-bottom: none; }
+  .files td { border-bottom: none; padding: 0 12px; }
+  .files td:first-child { grid-column: 1 / -1; padding-top: 10px; }
+  .files td.num { text-align: left; font-size: 13px; color: var(--muted); }
+  .files td.ops { padding-bottom: 4px; }
+  .files td.ops button.link { padding: 6px 7px; }
+  .selbar button { padding: 6px 9px; font-size: 13px; }
+}
