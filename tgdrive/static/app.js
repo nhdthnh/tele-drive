@@ -80,6 +80,7 @@ async function askText(title, label, value = "", type = "text") {
 function show(view) {
   for (const v of ["auth", "setup", "login", "drive"]) $("#view-" + v).hidden = v !== view;
   $("#search").hidden = view !== "drive";
+  $("#storage").hidden = view !== "drive";
 }
 
 async function boot() {
@@ -215,12 +216,58 @@ async function refresh() {
       renderCrumbs(data.path);
       renderRows(data.folders, data.files);
     }
+    loadUsage();
   } catch (e) {
     if (e.status === 404 && state.folderId != null) { state.folderId = null; return refresh(); }
     if (e.status === 401) return boot();
     toast(e.message, true);
   }
 }
+
+// ---------- dung lượng ----------
+async function loadUsage() {
+  try { state.usage = await api("GET", "/api/usage"); } catch { return; }
+  renderUsage(state.usage);
+}
+
+function renderUsage(u) {
+  const fill = $("#st-fill"), pct = $("#st-pct"), text = $("#st-text");
+  if (u.quota) {
+    const p = Math.min(100, u.percent);
+    fill.style.width = Math.max(p, u.used ? 1 : 0) + "%";
+    fill.className = p >= 90 ? "full" : p >= 75 ? "warn" : "";
+    pct.textContent = u.percent + "%";
+    text.textContent = `Đã dùng ${fmtSize(u.used)} / ${fmtSize(u.quota)}`;
+  } else {
+    fill.style.width = "100%"; fill.className = "unlimited";
+    pct.textContent = "∞";
+    text.textContent = `Đã dùng ${fmtSize(u.used)} · không giới hạn`;
+  }
+}
+
+async function usageDialog() {
+  await loadUsage();
+  const u = state.usage; if (!u) return;
+  const row = (k, v) => el("tr", {}, el("td", { class: "muted" }, k), el("td", { class: "num" }, v));
+  const table = el("table", { class: "usage-table" },
+    row("Đã dùng trên Telegram", fmtSize(u.used)),
+    row("Giới hạn", u.quota ? fmtSize(u.quota) : "Không giới hạn"),
+    row("Phần trăm", u.quota ? u.percent + "%" : "—"),
+    row("Còn lại", u.quota ? fmtSize(u.remaining) : "Không giới hạn"),
+    row("Tổng kích thước file (kể cả bản sao)", fmtSize(u.logical)),
+    row("Số file / thư mục", `${u.files} / ${u.folders}`),
+    row("Ổ đĩa máy chạy app còn trống", `${fmtSize(u.disk_free)} / ${fmtSize(u.disk_total)}`));
+  const input = el("input", { type: "number", min: "0", step: "any",
+    value: u.quota ? String(+(u.quota / 1024 ** 3).toPrecision(6)) : "", placeholder: "Để trống = không giới hạn" });
+  const ok = await dialog({ title: "Dung lượng", okText: "Lưu giới hạn", body: [table,
+    el("p", { class: "muted" }, "Telegram không giới hạn tổng dung lượng. Bạn có thể tự đặt một mức (GB) để theo dõi như thanh dung lượng Google Drive. Bản sao không tốn thêm dung lượng."),
+    el("label", {}, "Giới hạn (GB)", input)] });
+  if (!ok) return;
+  const gb = input.value.trim() === "" ? 0 : Number(input.value);
+  try { state.usage = await api("PUT", "/api/usage/quota", { gb }); renderUsage(state.usage); toast("Đã lưu giới hạn"); }
+  catch (e) { toast(e.message, true); }
+}
+$("#storage").addEventListener("click", usageDialog);
 
 function renderCrumbs(path, searching = false) {
   const c = $("#crumbs"); c.replaceChildren();

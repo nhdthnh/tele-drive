@@ -1,167 +1,255 @@
 # TGDrive Lite
 
-Dùng tài khoản Telegram của bạn làm kho lưu trữ cloud cá nhân. Ý tưởng lấy từ
-[Telegram-Drive](https://github.com/caamer20/Telegram-Drive), đây là bản gọn tự viết bằng Python.
+Dùng tài khoản Telegram của bạn làm **kho lưu trữ cloud cá nhân, không giới hạn dung lượng**, với giao diện web
+giống Google Drive. Ý tưởng lấy từ [Telegram-Drive](https://github.com/caamer20/Telegram-Drive); đây là bản gọn
+tự viết bằng Python (FastAPI + Telethon).
 
-- Trang web chạy trên máy bạn (`http://127.0.0.1:8765`): kéo thả để tải lên, có thư mục, đổi tên, di chuyển, xoá, tìm kiếm.
-- File được lưu trong một **kênh Telegram riêng tư** tên `TGDrive Storage`, tự tạo ở lần đầu.
-- File lớn hơn 1,9 GB được tự cắt thành nhiều phần và tự ghép lại khi tải về.
-- Mỗi lần tải về đều kiểm tra lại SHA-256 để chắc chắn file còn nguyên vẹn.
-- Có thể **mã hoá** từng file bằng mật khẩu (AES-256-GCM, khoá sinh bằng scrypt) trước khi gửi lên Telegram.
-- Danh mục file (SQLite) tự được **sao lưu lên kênh**. Sang máy mới chỉ cần đăng nhập là khôi phục được.
+- Kéo thả để tải lên, có thư mục, đổi tên, di chuyển, sao chép, xoá (hoàn tác trong 10 giây), tìm kiếm.
+- **Thanh dung lượng** như Google Drive: đã dùng bao nhiêu GB, bao nhiêu %, còn lại bao nhiêu.
+- Xem trước ảnh / video / nhạc / PDF / văn bản ngay trên web, có ảnh thu nhỏ.
+- **Link chia sẻ công khai** cho file hoặc thư mục, có thời hạn và thu hồi được.
+- File lớn hơn 1,9 GB tự cắt nhỏ khi tải lên và tự ghép khi tải về; kiểm tra SHA-256 mỗi lần tải về.
+- Tuỳ chọn **mã hoá từng file bằng mật khẩu** (AES-256-GCM, khoá sinh bằng scrypt).
+- File nằm trong một **kênh Telegram riêng tư** `TGDrive Storage` (tự tạo). Danh mục cũng được sao lưu lên kênh,
+  nên sang máy mới chỉ cần đăng nhập là có lại toàn bộ.
+- Chạy trên máy của bạn, hoặc đưa lên [Render](https://render.com) miễn phí để dùng ở mọi nơi.
 
-## Chọn nhiều file, sao chép / cắt / xoá hàng loạt
+---
 
-- **Bấm** một mục để chọn, **bấm đúp** để mở. **Ctrl + bấm** thêm/bỏ từng mục, **Shift + bấm** chọn cả dải,
-  **kéo chuột trên vùng trống** để quét khung chọn (giữ Ctrl để cộng thêm). Điện thoại: nhấn giữ để chọn.
-- Thanh thao tác hiện khi có mục được chọn: Sao chép, Cắt, Dán, Di chuyển tới…, Tải về, Xoá.
-- Phím tắt: `Ctrl+A` chọn hết, `Ctrl+C` / `Ctrl+X` rồi mở thư mục đích và `Ctrl+V`, `Delete` xoá,
-  `F2` đổi tên, `Enter` mở, `Esc` bỏ chọn, `Ctrl+Z` hoàn tác.
-- **Sao chép** không tải lên lại: bản sao dùng chung dữ liệu trên Telegram, không tốn thêm dung lượng.
-  Dữ liệu trên Telegram chỉ bị xoá khi không còn bản nào dùng tới.
-- **Hoàn tác trong 10 giây** cho xoá, di chuyển, dán, đổi tên. File bị xoá chỉ thực sự xoá khỏi Telegram
-  sau 10 giây; nếu tắt app trong lúc đó thì lần mở sau sẽ xoá nốt.
+## Bắt đầu nhanh (5 phút)
 
-## Chia sẻ link công khai
+### 1. Cần có
 
-- Bấm 🔗 trên một file hoặc thư mục (hoặc chọn 1 mục rồi bấm **🔗 Chia sẻ**), chọn thời hạn
-  (không hết hạn / 1 / 7 / 30 ngày) → **Tạo link** → **Chép link**.
-- Người nhận mở link `…/s/<mã>` mà **không cần đăng nhập** và chỉ thấy đúng mục được chia sẻ: tên file,
-  ảnh thu nhỏ, nút **Tải xuống**, đổi kiểu xem lưới / danh sách, và các thư mục con nếu chia sẻ thư mục.
-  Bấm vào file để **xem trước** toàn màn hình (ảnh, video, nhạc, PDF, văn bản) như trong app, có `←` `→`,
-  trình chiếu ảnh và nút tải xuống.
-  Không thấy gì khác trong Drive, không sửa / xoá / tải lên được.
-- File mã hoá bằng mật khẩu không chia sẻ được, và bị ẩn khi nằm trong thư mục được chia sẻ.
-- Quản lý và **thu hồi** link ở nút **🔗 Đã chia sẻ** trên thanh công cụ. Xoá file / thư mục thì link
-  cũng hết hiệu lực.
-- Link chỉ dùng được cho người khác khi app chạy trên máy chủ (Render); bản trên máy chỉ mở được ở máy đó.
+- [Python 3.11 trở lên](https://www.python.org/downloads/) (Windows: tick **Add python.exe to PATH** khi cài).
+- [Git](https://git-scm.com/downloads) (hoặc tải ZIP của repo trên GitHub).
+- Một tài khoản Telegram.
 
-## Xem trước
+### 2. Tải mã nguồn và cài đặt
 
-- Nút **▦ Lưới / ☰ Danh sách** đổi kiểu hiển thị. Chế độ lưới có ảnh thu nhỏ cho ảnh và video
-  (ảnh thu nhỏ được lưu trong `data/thumbs`; file mã hoá không có ảnh thu nhỏ).
-- Bấm vào file để mở trình xem toàn màn hình: ảnh (bấm để xem kích thước thật, cuộn chuột để zoom,
-  **▶ Trình chiếu**), video (phát ngay, tua được, không cần tải hết), nhạc, PDF, văn bản (1 MB đầu).
-- Phím tắt: `←` `→` chuyển file, `Esc` đóng, `I` thông tin, `S` trình chiếu. Trên điện thoại vuốt ngang để chuyển.
-- File mã hoá: nhập mật khẩu, app giải mã ra file tạm để xem và xoá khi bạn chuyển file hoặc đóng.
-- Video MKV chỉ phát được nếu bên trong là H.264/VP9 với âm thanh AAC/Opus; ảnh HEIC chưa xem được.
-  Những file đó vẫn tải về được bình thường.
-
-## Gửi file thẳng từ ứng dụng Telegram
-
-Bạn có thể gửi file trực tiếp vào kênh `TGDrive Storage` bằng ứng dụng Telegram (điện thoại hoặc máy tính).
-App tự quét kênh mỗi 60 giây (hoặc bấm **⟳ Đồng bộ**) và thêm các file đó vào thư mục **"Từ Telegram"**.
-Sau đó bạn đổi tên, di chuyển, tải về như file bình thường; xoá trên web cũng xoá tin nhắn trong kênh.
-
-Giới hạn: file gửi từ Telegram không có mã băm gốc nên không kiểm tra được toàn vẹn khi tải về,
-không được mã hoá, và nếu xoá tin nhắn trực tiếp trong kênh thì web chưa tự gỡ file đó.
-
-## Cài đặt
-
-Cần Python 3.11 trở lên.
+**Windows (PowerShell):**
 
 ```powershell
+git clone https://github.com/nhdthnh/tele-drive.git
+cd tele-drive
 python -m venv .venv
 .venv\Scripts\python -m pip install -e .
 ```
 
-> Nếu lệnh `venv` báo lỗi `ensurepip` (thường do đường dẫn thư mục quá dài trên Windows),
-> hãy tạo venv ở một đường dẫn ngắn hơn, ví dụ `C:\venvs\tgdrive`.
+**macOS / Linux:**
 
-## Lấy api_id và api_hash
+```bash
+git clone https://github.com/nhdthnh/tele-drive.git
+cd tele-drive
+python3 -m venv .venv
+.venv/bin/python -m pip install -e .
+```
 
-1. Đăng nhập [my.telegram.org](https://my.telegram.org) bằng số điện thoại Telegram của bạn.
-2. Mở **API development tools**, tạo một ứng dụng (tên tuỳ ý).
-3. Chép `api_id` và `api_hash`. Ở lần chạy đầu, trang web sẽ hỏi hai giá trị này và lưu vào file `.env`.
+> Windows báo lỗi `ensurepip` khi tạo venv? Thường do đường dẫn thư mục quá dài. Tạo venv ở chỗ ngắn hơn,
+> ví dụ `python -m venv C:\venvs\tgdrive`, rồi dùng `C:\venvs\tgdrive\Scripts\python` thay cho `.venv\Scripts\python`.
 
-## Chạy
+### 3. Lấy `api_id` và `api_hash` của Telegram
+
+Mỗi người dùng tự lấy cặp khoá **của riêng mình** (không dùng chung, không đưa cho ai):
+
+1. Đăng nhập [my.telegram.org](https://my.telegram.org) bằng số điện thoại Telegram.
+2. Mở **API development tools**, tạo một ứng dụng (tên, mô tả tuỳ ý; Platform chọn *Desktop*).
+3. Chép `api_id` (dãy số) và `api_hash` (chuỗi 32 ký tự).
+
+Bạn không cần điền vào file nào: lần chạy đầu trang web sẽ hỏi và tự lưu vào `.env`.
+(Nếu muốn điền tay: chép `.env.example` thành `.env` rồi điền.)
+
+### 4. Chạy
 
 ```powershell
 .venv\Scripts\python -m tgdrive
 ```
 
-Trình duyệt sẽ tự mở `http://127.0.0.1:8765`. Lần đầu bạn nhập `api_id`/`api_hash`,
-rồi số điện thoại, mã Telegram gửi về, và mật khẩu 2 lớp nếu có.
+(macOS / Linux: `.venv/bin/python -m tgdrive`)
 
-Muốn thử giao diện mà không đụng tới Telegram thật thì chạy chế độ giả.
-Ở chế độ này mã đăng nhập là `12345`, mật khẩu 2 lớp là `pw`, và dữ liệu chỉ nằm trong bộ nhớ:
+Trình duyệt tự mở `http://127.0.0.1:8765`. Lần đầu: nhập `api_id` / `api_hash` → số điện thoại (kèm `+84`) →
+mã Telegram gửi vào **ứng dụng Telegram** (không phải SMS) → mật khẩu 2 lớp nếu có. Xong.
+
+Lần sau chỉ cần chạy lại lệnh ở bước 4. Muốn cập nhật bản mới:
+
+```powershell
+git pull
+.venv\Scripts\python -m pip install -e .
+```
+
+### Thử giao diện mà không đụng tới Telegram
+
+Chế độ giả: dữ liệu chỉ nằm trong bộ nhớ, mã đăng nhập là `12345`, mật khẩu 2 lớp là `pw`.
 
 ```powershell
 $env:TGDRIVE_FAKE = "1"; .venv\Scripts\python -m tgdrive
 ```
 
+---
+
+## Thanh dung lượng
+
+Góc trên bên phải có ô **☁ Bộ nhớ**: thanh tiến độ, phần trăm và dòng *Đã dùng X / Y*.
+Bấm vào để xem chi tiết:
+
+| Mục | Ý nghĩa |
+| --- | --- |
+| Đã dùng trên Telegram | Dung lượng thật nằm trong kênh. Bản sao không tính thêm vì dùng chung dữ liệu. |
+| Giới hạn | Mức bạn tự đặt (Telegram **không giới hạn** tổng dung lượng). |
+| Phần trăm / Còn lại | Tính theo giới hạn ở trên. Thanh chuyển vàng từ 75%, đỏ từ 90%. |
+| Tổng kích thước file | Cộng kích thước mọi file đang thấy, kể cả bản sao. |
+| Ổ đĩa máy chạy app còn trống | Ổ chứa thư mục `data/`. Khi tải lên cần trống khoảng 2–3 lần kích thước file. |
+
+Vì Telegram không có "dung lượng tối đa", bạn tự đặt một mức để theo dõi giống Google Drive:
+
+- **Trong app:** bấm ô Bộ nhớ → nhập số GB → **Lưu giới hạn**. Để trống là không giới hạn.
+  Giá trị này lưu trong danh mục nên đi theo bạn sang máy khác và lên Render.
+- **Hoặc bằng biến môi trường** `TGDRIVE_QUOTA_GB=100` (trong `.env` hoặc mục Environment trên Render).
+  Mức đặt trong app được ưu tiên hơn.
+
+Chưa đặt giới hạn thì thanh hiện *Đã dùng X · không giới hạn* với dấu ∞.
+
+---
+
+## Cách dùng
+
+### Chọn nhiều, sao chép / cắt / xoá hàng loạt
+
+- **Bấm** để chọn, **bấm đúp** để mở. **Ctrl + bấm** thêm/bỏ từng mục, **Shift + bấm** chọn cả dải,
+  **kéo chuột trên vùng trống** để quét khung chọn. Điện thoại: nhấn giữ để chọn.
+- Phím tắt: `Ctrl+A` chọn hết, `Ctrl+C` / `Ctrl+X` rồi `Ctrl+V` ở thư mục đích, `Delete` xoá, `F2` đổi tên,
+  `Enter` mở, `Esc` bỏ chọn, `Ctrl+Z` hoàn tác.
+- **Sao chép không tải lên lại** và không tốn thêm dung lượng. Dữ liệu trên Telegram chỉ bị xoá khi không còn bản nào dùng.
+- **Hoàn tác trong 10 giây** cho xoá, di chuyển, dán, đổi tên.
+
+### Xem trước
+
+- **▦ Lưới / ☰ Danh sách** đổi kiểu hiển thị; chế độ lưới có ảnh thu nhỏ cho ảnh và video.
+- Bấm vào file để xem toàn màn hình: ảnh (zoom, **▶ Trình chiếu**), video (tua được, không cần tải hết), nhạc, PDF, văn bản.
+- Phím tắt: `←` `→` chuyển file, `Esc` đóng, `I` thông tin, `S` trình chiếu. Điện thoại: vuốt ngang.
+- File mã hoá: nhập mật khẩu để xem. MKV chỉ phát được nếu là H.264/VP9 + AAC/Opus; HEIC chưa xem được (vẫn tải về được).
+
+### Chia sẻ link công khai
+
+- Bấm 🔗 trên file/thư mục → chọn thời hạn (không hết hạn / 1 / 7 / 30 ngày) → **Tạo link** → **Chép link**.
+- Người nhận mở `…/s/<mã>` **không cần đăng nhập**, chỉ xem và tải đúng mục được chia sẻ.
+- Quản lý / **thu hồi** ở nút **🔗 Đã chia sẻ**. Xoá file thì link cũng hết hiệu lực.
+- File mã hoá không chia sẻ được. Link chỉ mở được từ máy khác khi app chạy trên máy chủ (Render).
+
+### Gửi file thẳng từ ứng dụng Telegram
+
+Gửi file vào kênh `TGDrive Storage` bằng Telegram trên điện thoại / máy tính. App quét kênh mỗi 60 giây
+(hoặc bấm **⟳ Đồng bộ**) và đưa chúng vào thư mục **"Từ Telegram"**.
+Các file này không được kiểm tra SHA-256, không mã hoá; xoá tin nhắn trong kênh thì web chưa tự gỡ.
+
+---
+
 ## Đưa lên mạng bằng Render (miễn phí)
 
-Chạy app trên [Render](https://render.com) để dùng từ bất kỳ đâu mà không cần bật máy. Trang web có
-đăng nhập riêng: **mật khẩu của app + mã 6 số gửi vào Tin nhắn đã lưu (Saved Messages) Telegram** của bạn.
-Trên máy chủ không có trang đăng nhập Telegram: phiên Telegram được tạo trên máy bạn rồi dán vào Render.
+Để dùng từ điện thoại / máy khác mà không cần bật máy. Trang web có đăng nhập riêng:
+**mật khẩu của app + mã 6 số gửi vào Tin nhắn đã lưu (Saved Messages)** của bạn.
 
-1. **Tạo phiên Telegram riêng cho máy chủ** (trên máy bạn, trong PowerShell):
+1. **Fork** repo này về GitHub của bạn (nút *Fork* góc trên bên phải).
+2. **Tạo phiên Telegram riêng cho máy chủ** (trên máy bạn, sau khi đã cài ở phần Bắt đầu nhanh):
 
    ```powershell
-   C:\venvs\tgdrive\Scripts\python -m tgdrive new-session
+   .venv\Scripts\python -m tgdrive new-session
    ```
 
-   Nhập số điện thoại, mã Telegram và mật khẩu 2 lớp **ngay trong cửa sổ lệnh**. Lệnh in ra một chuỗi dài:
-   đó là `TG_SESSION`. **Giữ bí mật**: ai có chuỗi này là vào được Telegram của bạn.
-   Đây là phiên mới, tách khỏi phiên của app trên máy (Telegram huỷ phiên nếu một phiên chạy cùng lúc ở hai nơi).
-   Thu hồi bất cứ lúc nào: Telegram → Cài đặt → Thiết bị.
+   Nhập số điện thoại, mã, mật khẩu 2 lớp ngay trong cửa sổ lệnh. Lệnh in ra một chuỗi dài: đó là `TG_SESSION`.
 
-2. **Render** → *New* → *Blueprint* → kết nối GitHub và chọn repo này. Render đọc `render.yaml` và hỏi:
-   - `TG_API_ID`, `TG_API_HASH`: như trong file `.env` trên máy bạn.
-   - `TG_SESSION`: chuỗi ở bước 1.
-   - `TGDRIVE_PASSWORD`: mật khẩu đăng nhập trang web, **ít nhất 10 ký tự**, đừng dùng lại mật khẩu khác.
+3. **Render** → *New* → *Blueprint* → chọn repo vừa fork. Render đọc `render.yaml` và hỏi:
 
-3. Mở địa chỉ Render cấp, dạng `https://tele-drive-xxxx.onrender.com`. Nhập mật khẩu → mở Telegram,
-   vào **Tin nhắn đã lưu** lấy mã 6 số → đăng nhập. Trang nhớ đăng nhập 30 ngày trên thiết bị đó.
-   Mỗi lần có người đăng nhập thành công, Telegram của bạn nhận một tin báo.
+   | Biến | Giá trị |
+   | --- | --- |
+   | `TG_API_ID`, `TG_API_HASH` | Như ở bước 3 phần Bắt đầu nhanh |
+   | `TG_SESSION` | Chuỗi ở bước 2 |
+   | `TGDRIVE_PASSWORD` | Mật khẩu đăng nhập web, **ít nhất 10 ký tự**, không dùng lại mật khẩu khác / số điện thoại |
 
-Lưu ý khi chạy trên Render miễn phí:
-- App **ngủ sau 15 phút** không ai dùng; lần mở sau chờ khoảng 30–60 giây. File gửi thẳng vào kênh được
-  đồng bộ khi app thức.
-- Ổ đĩa bị xoá mỗi lần app ngủ: danh mục được sao lưu lên kênh Telegram sau mỗi thay đổi và tự khôi phục
-  khi khởi động. Dữ liệu file luôn nằm trên Telegram.
-- **Dùng một nơi tại một thời điểm**: nếu vừa dùng Render vừa dùng app trên máy, hai bên có danh mục riêng
-  và có thể ghi đè nhau. Khi đã chuyển sang Render, hãy tắt app trên máy.
-- Cấu hình miễn phí yếu (512 MB RAM): tải lên/tải về file lớn và mã hoá bằng mật khẩu sẽ chậm hơn trên máy.
-- Đổi `TGDRIVE_PASSWORD` (hoặc `TGDRIVE_SECRET`) trên Render là mọi thiết bị đang đăng nhập bị đăng xuất.
+   `TGDRIVE_SECRET` Render tự tạo. Muốn có giới hạn dung lượng thì thêm `TGDRIVE_QUOTA_GB` ở mục *Environment*
+   (hoặc đặt trong app).
+
+4. Mở địa chỉ Render cấp (`https://tele-drive-xxxx.onrender.com`) → nhập mật khẩu → lấy mã 6 số trong
+   **Tin nhắn đã lưu** → đăng nhập. Mỗi lần đăng nhập thành công Telegram báo cho bạn.
+
+Lưu ý với gói miễn phí:
+- App **ngủ sau 15 phút** không dùng; lần mở sau chờ 30–60 giây.
+- Ổ đĩa bị xoá khi app ngủ: danh mục tự sao lưu lên kênh sau mỗi thay đổi và tự khôi phục khi khởi động.
+- **Dùng một nơi tại một thời điểm**: chạy cả Render lẫn app trên máy thì hai danh mục có thể ghi đè nhau.
+- 512 MB RAM: file lớn và mã hoá chậm hơn trên máy.
+- Đổi `TGDRIVE_PASSWORD` hoặc `TGDRIVE_SECRET` là mọi thiết bị bị đăng xuất.
+
+---
+
+## Bảo mật: đọc kỹ
+
+- **`TG_SESSION`, file `data/tgdrive.session`, `TG_API_HASH`, `TGDRIVE_PASSWORD`, `TGDRIVE_SECRET` là bí mật.**
+  Ai có `TG_SESSION` hoặc file session là vào được **toàn bộ Telegram** của bạn.
+  Đừng chụp màn hình, dán vào chat, commit lên GitHub hay gửi cho ai.
+- Lỡ để lộ: Telegram → **Cài đặt → Thiết bị** → chấm dứt phiên lạ / phiên máy chủ, chạy lại `new-session`,
+  rồi đổi `TGDRIVE_PASSWORD` và `TGDRIVE_SECRET` trên Render.
+- `.env` và `data/` đã nằm trong `.gitignore`. Đừng xoá hai dòng đó.
+- Bản chạy trên máy chỉ nghe ở `127.0.0.1`, máy khác trong mạng không vào được. Chạy công khai (`0.0.0.0`) mà
+  thiếu mật khẩu thì app từ chối khởi động.
+
+---
+
+## Biến môi trường
+
+| Biến | Mặc định | Ý nghĩa |
+| --- | --- | --- |
+| `TG_API_ID`, `TG_API_HASH` | (hỏi trên web, lưu `.env`) | Khoá API Telegram của bạn |
+| `TG_SESSION` | | Phiên Telegram dạng chuỗi (máy chủ) |
+| `TGDRIVE_PASSWORD`, `TGDRIVE_SECRET` | | Bật đăng nhập web (bắt buộc khi chạy công khai) |
+| `TGDRIVE_QUOTA_GB` | không giới hạn | Giới hạn dung lượng cho thanh Bộ nhớ (đọc cả từ `.env`) |
+| `TGDRIVE_HOST` / `TGDRIVE_PORT` | `127.0.0.1` / `8765` | Địa chỉ và cổng (Render dùng `PORT`) |
+| `TGDRIVE_HOSTS` | | Tên miền được phép, phân cách bằng dấu phẩy |
+| `TGDRIVE_HOME` | thư mục hiện tại | Nơi chứa `data/` và `.env` |
+| `TGDRIVE_BACKUP_DELAY` | `30` | Số giây chờ trước khi sao lưu danh mục lên Telegram |
+| `TGDRIVE_NO_BROWSER` | | `1` = không tự mở trình duyệt |
+| `TGDRIVE_FAKE` | | `1` = chế độ giả, không kết nối Telegram |
 
 ## Dữ liệu nằm ở đâu
 
 | Ở đâu | Nội dung |
 | --- | --- |
 | Kênh Telegram `TGDrive Storage` | Nội dung file và bản sao lưu danh mục (`#tgdrive-catalog`) |
-| `data/catalog.db` | Danh mục thư mục và file |
+| `data/catalog.db` | Danh mục thư mục, file, link chia sẻ, giới hạn dung lượng |
 | `data/tgdrive.session` | Phiên đăng nhập Telegram. **Giữ bí mật như mật khẩu.** |
-| `.env` | `TG_API_ID`, `TG_API_HASH` |
+| `data/thumbs`, `data/tmp` | Ảnh thu nhỏ, file tạm khi tải lên / tải về |
+| `.env` | `TG_API_ID`, `TG_API_HASH` và các biến tuỳ chọn |
 
 ## Giới hạn và lưu ý
 
-- **Đừng xoá hay sửa tin nhắn trong kênh `TGDrive Storage`**, và đừng đổi tên kênh. Nếu đổi tên, ở máy mới app sẽ không tìm thấy kênh cũ.
-- Telegram không cam kết giữ dữ liệu mãi mãi, và tài khoản bị khoá là mất hết.
-  **Với file quan trọng, hãy giữ thêm một bản sao lưu ở nơi khác.**
-- Quên mật khẩu mã hoá là mất file. Mật khẩu không được lưu ở bất kỳ đâu.
-- Gói `cryptg` (cài sẵn theo dự án) giúp truyền file nhanh hơn rất nhiều. Nếu log báo
-  `cryptg module not installed` thì chạy lại lệnh cài đặt.
-- Tốc độ tải phụ thuộc vào giới hạn của Telegram. Khi Telegram yêu cầu chờ (FloodWait), app tự chờ rồi thử lại.
-- Khi tải lên, file được chép vào `data/tmp` trước, và với file mã hoá thì có thêm một bản đã mã hoá.
-  Ổ đĩa cần còn trống khoảng 2–3 lần dung lượng file.
-- Server chỉ nghe trên `127.0.0.1` nên máy khác trong mạng không truy cập được.
-- Chưa có: app điện thoại, phát video trực tiếp, đồng bộ thư mục, link chia sẻ.
+- **Đừng xoá, sửa tin nhắn hay đổi tên kênh `TGDrive Storage`.** Đổi tên thì máy mới không tìm thấy kênh cũ.
+- Telegram không cam kết giữ dữ liệu mãi mãi; tài khoản bị khoá là mất hết. **File quan trọng hãy có thêm bản sao ở nơi khác.**
+- Quên mật khẩu mã hoá là mất file: mật khẩu không được lưu ở đâu cả.
+- Tốc độ phụ thuộc giới hạn của Telegram; khi bị yêu cầu chờ (FloodWait) app tự chờ rồi thử lại.
+  Log báo `cryptg module not installed` thì chạy lại lệnh cài đặt (cryptg giúp truyền nhanh hơn nhiều).
+
+## Gặp lỗi thường gặp
+
+| Hiện tượng | Cách xử lý |
+| --- | --- |
+| `python` không được nhận diện | Cài lại Python và tick *Add to PATH*, hoặc dùng `py` thay cho `python` |
+| Cổng 8765 đang bận | App đã chạy ở cửa sổ khác, hoặc đặt `TGDRIVE_PORT=8766` |
+| Không nhận được mã đăng nhập | Mã gửi vào **ứng dụng Telegram** (tài khoản "Telegram"), không phải SMS |
+| Phiên Telegram bị huỷ đột ngột | Cùng một phiên chạy ở hai nơi; mỗi nơi cần phiên riêng (`new-session` cho máy chủ) |
 
 ## Phát triển
 
 ```powershell
 .venv\Scripts\python -m pip install -e ".[dev]"
-.venv\Scripts\python -m pytest -q
+.venv\Scripts\python -m pytest
 ```
 
 Cấu trúc:
 
-| File | Vai trò |
+| Thư mục / file | Vai trò |
 | --- | --- |
-| `tgdrive/catalog.py` | Danh mục SQLite |
-| `tgdrive/chunking.py`, `tgdrive/crypto.py` | Cắt file, mã hoá |
-| `tgdrive/service.py` | Tải lên, tải về, xoá, sao lưu |
-| `tgdrive/telegram.py` | Telethon: đăng nhập và kênh lưu trữ |
-| `tgdrive/app.py`, `tgdrive/static/` | Server web và giao diện |
+| `tgdrive/app.py` | API FastAPI và các route web |
+| `tgdrive/catalog.py` | Danh mục SQLite (thư mục, file, chia sẻ, thống kê dung lượng) |
+| `tgdrive/service.py` | Tải lên / tải về, cắt nhỏ, mã hoá, sao lưu danh mục |
+| `tgdrive/telegram.py` | Kết nối Telegram (Telethon) |
+| `tgdrive/fake_backend.py` | Telegram giả cho test và `TGDRIVE_FAKE=1` |
+| `tgdrive/static/` | Giao diện web (HTML/CSS/JS thuần, không cần build) |
+| `tests/` | Bộ test pytest |

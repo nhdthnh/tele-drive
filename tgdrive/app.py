@@ -293,6 +293,23 @@ class ShareIn(BaseModel):
     days: int | None = None  # hết hạn sau số ngày; None = không hết hạn
 
 
+class QuotaIn(BaseModel):
+    gb: float | None = None  # None hoặc 0 = không đặt giới hạn
+
+
+def _quota_bytes(meta: str | None, env_file: Path) -> int | None:
+    """Giới hạn đặt trong app (lưu trong danh mục) > biến TGDRIVE_QUOTA_GB (môi trường hoặc .env)
+    > không giới hạn."""
+    raw = meta if meta is not None else (
+        os.environ.get("TGDRIVE_QUOTA_GB", "").strip()
+        or config._read_env(env_file).get("TGDRIVE_QUOTA_GB", ""))
+    try:
+        gb = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return int(gb * 1024 ** 3) if gb > 0 else None
+
+
 class PrepareIn(BaseModel):
     password: str | None = None
     inline: bool = False  # true = để xem trước: link dùng lại được (cho video tua) đến khi đóng
@@ -704,6 +721,28 @@ def create_app(data_dir: Path | None = None, env_file: Path | None = None,
         if entry.encrypted:
             raise HTTPException(400, "File mã hoá cần mật khẩu để xem")
         return _stream(svc, entry, request, inline_disposition(entry.name))
+
+    # ---- dung lượng ------------------------------------------------------
+    @app.get("/api/usage")
+    async def usage():
+        svc = await rt.ensure_ready()
+        u = svc.catalog.usage()
+        quota = _quota_bytes(svc.catalog.get_meta("quota_bytes_gb"), rt.env_file)
+        used = u["stored"]
+        disk = shutil.disk_usage(rt.data_dir)
+        return {**u, "used": used, "quota": quota,
+                "percent": round(100 * used / quota, 1) if quota else None,
+                "remaining": max(quota - used, 0) if quota else None,
+                "disk_free": disk.free, "disk_total": disk.total}
+
+    @app.put("/api/usage/quota")
+    async def set_quota(body: QuotaIn):
+        svc = await rt.ensure_ready()
+        gb = body.gb or 0
+        if gb < 0 or gb > 1_000_000:
+            raise ValueError("Giới hạn không hợp lệ")
+        svc.catalog.set_meta("quota_bytes_gb", str(gb))
+        return await usage()
 
     # ---- link chia sẻ (chủ tài khoản quản lý) ------------------------------
     @app.post("/api/shares")

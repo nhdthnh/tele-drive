@@ -18,9 +18,21 @@ code { background: var(--line); padding: 1px 5px; border-radius: 4px; }
 .brand { font-weight: 600; font-size: 18px; white-space: nowrap; }
 .logo { color: var(--accent); }
 #search { flex: 1; max-width: 420px; margin-left: auto; }
+.storage { display: grid; gap: 4px; min-width: 190px; padding: 6px 10px; text-align: left; font-size: 12px; }
+.st-label { display: flex; justify-content: space-between; font-weight: 600; }
+.st-bar { display: block; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+#st-fill { display: block; height: 100%; width: 0; background: var(--accent); transition: width .4s; }
+#st-fill.warn { background: #e69a1a; }
+#st-fill.full { background: var(--danger); }
+#st-fill.unlimited { background: linear-gradient(90deg, var(--accent), transparent); opacity: .5; }
+.st-text { color: var(--muted); white-space: nowrap; }
+.usage-table { width: 100%; border-collapse: collapse; margin-bottom: 10px; font-size: 14px; }
+.usage-table td { padding: 5px 0; border-bottom: 1px solid var(--line); }
+.usage-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) { .storage { min-width: 0; } .st-text { display: none; } }
 
 input, button, select { font: inherit; color: inherit; }
-input[type=search], input:not([type]), input[type=password], select {
+input[type=search], input:not([type]), input[type=password], input[type=number], select {
   padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); width: 100%; }
 button { padding: 8px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); cursor: pointer; }
 button:hover { border-color: var(--accent); }

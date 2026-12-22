@@ -505,6 +505,17 @@ class Catalog:
         rows = self._q(f"SELECT {self._FCOLS} FROM files WHERE status='ready' AND trash IS NULL ORDER BY name")
         return [self._file(r) for r in rows if needle and needle in r[2].casefold()]
 
+    def usage(self) -> dict:
+        """Thống kê dung lượng.
+        stored: byte thật nằm trên Telegram (mỗi tin nhắn tính một lần, bản sao không tốn thêm,
+        tính cả mục đang chờ xoá hẳn). logical: tổng kích thước các file đang hiển thị."""
+        stored = self._q("SELECT COALESCE(SUM(size), 0) FROM "
+                         "(SELECT message_id, MAX(size) AS size FROM parts GROUP BY message_id)")[0][0]
+        logical, count = self._q("SELECT COALESCE(SUM(size), 0), COUNT(*) FROM files "
+                                 "WHERE status='ready' AND trash IS NULL")[0]
+        folders = self._q("SELECT COUNT(*) FROM folders WHERE trash IS NULL")[0][0]
+        return {"stored": int(stored), "logical": int(logical), "files": int(count), "folders": int(folders)}
+
     def stale_uploads(self) -> list[FileEntry]:
         return [self._file(r) for r in self._q(f"SELECT {self._FCOLS} FROM files WHERE status='uploading'")]
 
