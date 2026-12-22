@@ -6,6 +6,8 @@ tự viết bằng Python (FastAPI + Telethon).
 
 - Kéo thả để tải lên, có thư mục, đổi tên, di chuyển, sao chép, xoá (hoàn tác trong 10 giây), tìm kiếm.
 - **Thanh dung lượng** như Google Drive: đã dùng bao nhiêu GB, bao nhiêu %, còn lại bao nhiêu.
+- **Tiến độ tải lên chi tiết**: %, số MB đã gửi, tốc độ, thời gian còn lại, huỷ được.
+- **Giao diện sáng / tối** (hoặc tự theo máy).
 - Xem trước ảnh / video / nhạc / PDF / văn bản ngay trên web, có ảnh thu nhỏ.
 - **Link chia sẻ công khai** cho file hoặc thư mục, có thời hạn và thu hồi được.
 - File lớn hơn 1,9 GB tự cắt nhỏ khi tải lên và tự ghép khi tải về; kiểm tra SHA-256 mỗi lần tải về.
@@ -112,6 +114,22 @@ Chưa đặt giới hạn thì thanh hiện *Đã dùng X · không giới hạn
 
 ## Cách dùng
 
+### Theo dõi tiến độ tải lên
+
+Khung **Tiến độ** ở góc dưới bên phải hiện từng file qua 2 bước:
+
+1. **Gửi lên máy chủ**: trình duyệt gửi file tới app. Có %, `1,7 GB / 4,0 GB · 6,4 MB/s`, thời gian còn lại,
+   và nút **✕** để huỷ. Chạy trên máy thì bước này gần như tức thì; trên Render nó phụ thuộc mạng của bạn.
+2. **Đẩy lên Telegram**: app gửi file vào kênh, cũng có %, tốc độ, thời gian còn lại. Bước này chạy trên máy chủ:
+   đóng tab vẫn tiếp tục, mở lại trang vẫn thấy.
+
+Tốc độ là trung bình 5 giây gần nhất nên số liệu không nhảy loạn. Đang có file tải lên mà đóng tab thì trình duyệt sẽ hỏi lại.
+
+### Giao diện sáng / tối
+
+Nút ở góc trên bên phải đổi vòng **◐ Tự động → ☀ Sáng → ☾ Tối**. *Tự động* theo cài đặt của máy.
+Lựa chọn được nhớ trong trình duyệt và áp dụng cho cả trang chia sẻ công khai.
+
 ### Chọn nhiều, sao chép / cắt / xoá hàng loạt
 
 - **Bấm** để chọn, **bấm đúp** để mở. **Ctrl + bấm** thêm/bỏ từng mục, **Shift + bấm** chọn cả dải,
@@ -180,6 +198,36 @@ Lưu ý với gói miễn phí:
 
 ---
 
+## Đổi api_id / api_hash
+
+**Chạy trên máy:** bấm **⚙** (góc trên bên phải) → nhập `api_id` và `api_hash` mới → tick xác nhận →
+**Đổi khoá và đăng nhập lại**. App sẽ:
+
+1. Kiểm tra định dạng (`api_id` là số, `api_hash` đúng 32 ký tự 0-9 a-f), chờ cho xong mọi lượt tải lên / tải về.
+2. Sao lưu danh mục lên Telegram.
+3. **Đăng xuất và thu hồi phiên Telegram cũ** ngay trên máy chủ Telegram, xoá file phiên trên máy.
+4. Ghi khoá mới vào `.env` (ghi nguyên khối; Linux/macOS đặt quyền `600`, chỉ chủ máy đọc được).
+5. Đưa bạn về trang đăng nhập: số điện thoại → mã Telegram → mật khẩu 2 lớp. File và thư mục vẫn còn nguyên.
+
+Vì sao làm vậy:
+- `api_hash` **không bao giờ được gửi ngược ra trình duyệt**: trang Cài đặt chỉ hiện 4 ký tự cuối để bạn nhận ra khoá nào đang dùng.
+- Đổi khoá bắt buộc đăng nhập lại bằng mã gửi vào Telegram của bạn, nên ai đó dùng được trình duyệt của bạn
+  cũng không thể âm thầm đổi app sang khoá của họ mà vẫn giữ quyền vào tài khoản.
+- Sau lần thiết lập đầu, trang thiết lập không ghi đè khoá được nữa; chỉ đổi qua ⚙ với các bước trên.
+- Mọi lệnh ghi đều cần header riêng `X-TGDrive`, nên trang web lạ mở trong cùng trình duyệt không gửi lệnh tới app được.
+
+**Chạy trên Render (máy chủ):** trang web **không đọc và không sửa** khoá API. Đổi ở Render → *Environment*:
+`TG_API_ID`, `TG_API_HASH`, và tạo lại `TG_SESSION` bằng `python -m tgdrive new-session` với khoá mới.
+Lý do: ổ đĩa Render bị xoá khi ngủ, và để trang web công khai sửa được khoá là mở thêm một đường tấn công.
+
+**Nếu đặt `TG_API_ID` / `TG_API_HASH` bằng biến môi trường hệ thống** thì chúng được ưu tiên hơn `.env`;
+⚙ sẽ báo và bạn đổi ở biến môi trường rồi khởi động lại app.
+
+> Không có hệ thống nào an toàn tuyệt đối 100%. Điểm yếu thật sự thường không nằm ở `api_hash`,
+> mà ở **file phiên / `TG_SESSION`** (cho vào thẳng tài khoản Telegram) và ở chính máy tính của bạn:
+> ai có quyền đọc thư mục `data/` hoặc cài được phần mềm độc hại trên máy thì lấy được phiên.
+> Hãy khoá máy, bật mật khẩu 2 lớp cho Telegram, và xem phần dưới đây.
+
 ## Bảo mật: đọc kỹ
 
 - **`TG_SESSION`, file `data/tgdrive.session`, `TG_API_HASH`, `TGDRIVE_PASSWORD`, `TGDRIVE_SECRET` là bí mật.**
@@ -188,6 +236,8 @@ Lưu ý với gói miễn phí:
 - Lỡ để lộ: Telegram → **Cài đặt → Thiết bị** → chấm dứt phiên lạ / phiên máy chủ, chạy lại `new-session`,
   rồi đổi `TGDRIVE_PASSWORD` và `TGDRIVE_SECRET` trên Render.
 - `.env` và `data/` đã nằm trong `.gitignore`. Đừng xoá hai dòng đó.
+- Bật **mật khẩu 2 lớp** (Cài đặt → Quyền riêng tư → Xác minh 2 bước) cho Telegram: lộ mã đăng nhập vẫn chưa vào được.
+- Thỉnh thoảng xem Telegram → **Cài đặt → Thiết bị** và chấm dứt phiên bạn không nhận ra.
 - Bản chạy trên máy chỉ nghe ở `127.0.0.1`, máy khác trong mạng không vào được. Chạy công khai (`0.0.0.0`) mà
   thiếu mật khẩu thì app từ chối khởi động.
 

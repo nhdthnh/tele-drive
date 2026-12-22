@@ -60,6 +60,9 @@ class JobManager:
     def list(self) -> list[dict[str, Any]]:
         return [j.to_dict() for j in sorted(self._jobs.values(), key=lambda j: -j.id)]
 
+    def busy(self) -> bool:
+        return any(j.state == "running" for j in self._jobs.values())
+
     async def wait_all(self) -> None:
         if self._tasks:
             await asyncio.gather(*self._tasks, return_exceptions=True)

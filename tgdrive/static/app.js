@@ -81,6 +81,7 @@ function show(view) {
   for (const v of ["auth", "setup", "login", "drive"]) $("#view-" + v).hidden = v !== view;
   $("#search").hidden = view !== "drive";
   $("#storage").hidden = view !== "drive";
+  $("#btn-settings").hidden = view !== "drive";
 }
 
 async function boot() {
@@ -268,6 +269,43 @@ async function usageDialog() {
   catch (e) { toast(e.message, true); }
 }
 $("#storage").addEventListener("click", usageDialog);
+
+// ---------- cài đặt: khoá API Telegram ----------
+async function settingsDialog() {
+  let cfg = null, remoteMsg = null;
+  try { cfg = await api("GET", "/api/config"); }
+  catch (e) { if (e.status === 403) remoteMsg = e.message; else return toast(e.message, true); }
+
+  const info = el("div", { class: "settings-sec" }, el("h4", {}, "Khoá API Telegram"));
+  if (remoteMsg || cfg.source === "env") {
+    info.append(el("p", { class: "muted" }, remoteMsg
+      ? "App đang chạy trên máy chủ: khoá API và phiên Telegram chỉ đổi được ở phần biến môi trường của máy chủ (Render → Environment: TG_API_ID, TG_API_HASH, TG_SESSION). Trang web không đọc hay sửa được chúng."
+      : `Đang dùng api_id ${cfg.api_id}, api_hash ${cfg.api_hash_hint}, lấy từ biến môi trường hệ thống. Đổi ở đó rồi khởi động lại app.`));
+    return dialog({ title: "⚙ Cài đặt", okText: "Đóng", body: [info] });
+  }
+
+  const id = el("input", { inputmode: "numeric", required: "", autocomplete: "off", placeholder: "Ví dụ 1234567" });
+  const hash = el("input", { type: "password", required: "", autocomplete: "new-password", spellcheck: "false",
+    placeholder: "32 ký tự 0-9, a-f", pattern: "[0-9a-fA-F]{32}", maxlength: "32" });
+  const agree = el("input", { type: "checkbox", required: "" });
+  info.append(
+    el("p", { class: "muted" }, `Đang dùng: api_id ${cfg.api_id ?? "—"} · api_hash ${cfg.api_hash_hint ?? "—"} (file .env trên máy này). api_hash không bao giờ được gửi ngược ra trình duyệt.`),
+    el("h4", {}, "Đổi sang khoá khác"),
+    el("label", {}, "api_id mới", id),
+    el("label", {}, "api_hash mới", hash),
+    el("div", { class: "warnbox" }, "Khi đổi: app sao lưu danh mục, ", el("b", {}, "đăng xuất và thu hồi phiên Telegram hiện tại"),
+      ", xoá file phiên, lưu khoá mới rồi yêu cầu đăng nhập lại bằng số điện thoại + mã Telegram. File của bạn không mất."),
+    el("label", { class: "check" }, agree, "Tôi hiểu và muốn đổi khoá API"));
+  const ok = await dialog({ title: "⚙ Cài đặt", okText: "Đổi khoá và đăng nhập lại", danger: true, body: [info] });
+  const newHash = hash.value; hash.value = "";
+  if (!ok) return;
+  try {
+    await api("POST", "/api/config/change", { api_id: Number(id.value), api_hash: newHash, confirm: agree.checked });
+    toast("Đã đổi khoá API. Hãy đăng nhập lại Telegram.");
+    boot();
+  } catch (e) { toast(e.message, true); }
+}
+$("#btn-settings").addEventListener("click", settingsDialog);
 
 function renderCrumbs(path, searching = false) {
   const c = $("#crumbs"); c.replaceChildren();
@@ -519,23 +557,95 @@ async function uploadFiles(files) {
     fd.append("file", file, file.name);
     if (folderId != null) fd.append("folder_id", String(folderId));
     if (password) fd.append("password", password);
-    showLocalUpload(file);
+    const row = showLocalUpload(file);
     try {
-      const { job_id } = await api("POST", "/api/upload", fd, true);
+      const { job_id } = await uploadWithProgress(fd, row);
       state.seenJobs.add(job_id); state.refreshOnDone.add(job_id);
       pollJobs(true);
-    } catch (e) { toast(`${file.name}: ${e.message}`, true); }
-    finally { hideLocalUpload(file); }
+    } catch (e) {
+      if (e.name !== "AbortError") toast(`${file.name}: ${e.message}`, true);
+      else toast(`Đã huỷ tải lên ${file.name}`);
+    } finally { hideLocalUpload(file); }
   }
+}
+
+// ---------- tiến độ ----------
+function fmtDuration(s) {
+  if (!isFinite(s) || s < 0) return "";
+  s = Math.round(s);
+  if (s < 60) return s + " giây";
+  if (s < 3600) return Math.floor(s / 60) + " phút " + (s % 60 ? (s % 60) + " giây" : "");
+  return Math.floor(s / 3600) + " giờ " + Math.round((s % 3600) / 60) + " phút";
+}
+
+// Đo tốc độ trung bình trượt (~5 giây gần nhất) để số liệu không nhảy loạn.
+function makeMeter() {
+  const samples = [];
+  return (done, total) => {
+    const now = performance.now();
+    samples.push([now, done]);
+    while (samples.length > 2 && now - samples[0][0] > 5000) samples.shift();
+    const [t0, d0] = samples[0];
+    const speed = now - t0 > 300 ? ((done - d0) * 1000) / (now - t0) : 0;
+    const pct = total ? Math.min(100, (100 * done) / total) : 0;
+    const eta = speed > 0 ? (total - done) / speed : NaN;
+    return { pct, speed, eta };
+  };
+}
+
+function progressText(done, total, m) {
+  const parts = [`${fmtSize(done)} / ${fmtSize(total)}`];
+  if (m.speed > 0) parts.push(fmtSize(m.speed) + "/s");
+  const left = fmtDuration(m.eta);
+  return [parts.join(" · "), left ? "còn " + left : ""];
+}
+
+// fetch() không báo tiến độ gửi lên, nên dùng XMLHttpRequest.
+function uploadWithProgress(fd, row) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    row.abort = () => xhr.abort();
+    const meter = makeMeter();
+    xhr.open("POST", "/api/upload");
+    xhr.setRequestHeader("X-TGDrive", "1");
+    xhr.upload.onprogress = (e) => {
+      if (!e.lengthComputable) return;
+      const m = meter(e.loaded, e.total);
+      if (e.loaded >= e.total) row.set("Máy chủ đang nhận file…", 100, `${fmtSize(e.total)}`, "");
+      else row.set(Math.floor(m.pct) + "%", m.pct, ...progressText(e.loaded, e.total, m));
+    };
+    xhr.onload = () => {
+      let data = null; try { data = JSON.parse(xhr.responseText); } catch { /* không phải JSON */ }
+      if (xhr.status >= 200 && xhr.status < 300) return resolve(data);
+      const err = new Error(data && typeof data.detail === "string" ? data.detail : `Lỗi ${xhr.status}`);
+      err.status = xhr.status; reject(err);
+    };
+    xhr.onerror = () => reject(new Error("Mất kết nối tới máy chủ"));
+    xhr.onabort = () => { const e = new Error("Đã huỷ"); e.name = "AbortError"; reject(e); };
+    xhr.send(fd);
+  });
 }
 
 const localUploads = new Map();
 function showLocalUpload(file) {
-  const li = el("li", { class: "job" }, el("div", { class: "row" },
-    el("span", { class: "jname" }, "⬆ " + file.name), el("span", { class: "state" }, "Đang gửi tới server…")));
-  localUploads.set(file, li); $("#job-list").prepend(li); $("#jobs").hidden = false;
+  const state_ = el("span", { class: "state" }, "Đang chờ…");
+  const bar = el("progress", { max: "100", value: "0" });
+  const left = el("span"), right = el("span");
+  const cancel = el("button", { class: "link jcancel", title: "Huỷ tải lên", type: "button" }, "✕");
+  const li = el("li", { class: "job running" },
+    el("div", { class: "phase" }, "Bước 1/2 · Gửi lên máy chủ"),
+    el("div", { class: "row" }, el("span", { class: "jname", title: file.name }, "⬆ " + file.name),
+      el("span", {}, state_, cancel)),
+    bar, el("div", { class: "meta" }, left, right));
+  li.dataset.local = "1";
+  const row = { li, set(label, pct, l = "", r = "") {
+    state_.textContent = label; bar.value = pct; left.textContent = l; right.textContent = r;
+  } };
+  cancel.addEventListener("click", () => row.abort?.());
+  localUploads.set(file, row); $("#job-list").prepend(li); $("#jobs").hidden = false;
+  return row;
 }
-function hideLocalUpload(file) { localUploads.get(file)?.remove(); localUploads.delete(file); }
+function hideLocalUpload(file) { localUploads.get(file)?.li.remove(); localUploads.delete(file); }
 
 const dz = $("#dropzone");
 dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("over"); });
@@ -547,6 +657,7 @@ dz.addEventListener("drop", (e) => {
 
 // ---------- jobs ----------
 const jobDone = new Set();
+const jobMeters = new Map();
 async function pollJobs(force = false) {
   clearTimeout(state.pollTimer);
   let jobs = [];
@@ -557,10 +668,19 @@ async function pollJobs(force = false) {
   for (const j of mine) {
     const label = j.state === "running" ? (j.total ? Math.floor((100 * j.done) / j.total) + "%" : "…")
       : j.state === "done" ? "Xong" : "Lỗi: " + j.error;
-    const li = el("li", { class: "job " + j.state }, el("div", { class: "row" },
+    const li = el("li", { class: "job " + j.state });
+    if (j.state === "running") li.append(el("div", { class: "phase" },
+      j.kind === "upload" ? "Bước 2/2 · Đẩy lên Telegram" : "Đang lấy từ Telegram"));
+    li.append(el("div", { class: "row" },
       el("span", { class: "jname", title: j.name }, (j.kind === "upload" ? "⬆ " : "⬇ ") + j.name),
       el("span", { class: "state" }, label)));
-    if (j.state === "running") li.append(el("progress", { max: String(j.total || 1), value: String(j.done) }));
+    if (j.state === "running") {
+      if (!jobMeters.has(j.id)) jobMeters.set(j.id, makeMeter());
+      const m = jobMeters.get(j.id)(j.done, j.total);
+      const [l, r] = j.total ? progressText(j.done, j.total, m) : ["", ""];
+      li.append(el("progress", { max: String(j.total || 1), value: String(j.done) }),
+        el("div", { class: "meta" }, el("span", {}, l), el("span", {}, r)));
+    } else jobMeters.delete(j.id);
     li.dataset.id = j.id;
     list.append(li);
     if (j.state !== "running" && !jobDone.has(j.id)) {

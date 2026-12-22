@@ -133,6 +133,9 @@ class FakeSession:
             raise ValueError("Sai mật khẩu")
         self.authorized, self.stage = True, "done"
 
+    async def log_out(self) -> None:
+        self.authorized, self.stage = False, "phone"
+
     async def storage(self, channel_id: int | None) -> FakeBackend:
         return self.backend
 

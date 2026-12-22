@@ -213,21 +213,45 @@ class Runtime:
             except Exception:  # noqa: BLE001
                 log.warning("Sao lưu danh mục thất bại, sẽ thử lại lần thay đổi sau", exc_info=True)
 
-    async def shutdown(self) -> None:
+    async def stop_service(self) -> None:
+        """Dừng các vòng chạy nền, sao lưu danh mục lần cuối nếu còn thay đổi chưa gửi."""
         await self.jobs.wait_all()
-        if self.sync_task:
-            self.sync_task.cancel()
-        if self.purge_task:
-            self.purge_task.cancel()
-        if self.backup_task:
-            self.backup_task.cancel()
-            if self.backup_event and self.backup_event.is_set() and self.service:
-                try:
-                    await self.service.backup_catalog()
-                except Exception:  # noqa: BLE001
-                    log.warning("Sao lưu cuối cùng thất bại", exc_info=True)
+        for task in (self.sync_task, self.purge_task, self.backup_task):
+            if task:
+                task.cancel()
+        if self.backup_task and self.backup_event and self.backup_event.is_set() and self.service:
+            try:
+                await self.service.backup_catalog()
+            except Exception:  # noqa: BLE001
+                log.warning("Sao lưu cuối cùng thất bại", exc_info=True)
+        self.sync_task = self.purge_task = self.backup_task = None
+
+    async def shutdown(self) -> None:
+        await self.stop_service()
         if self.session:
             await self.session.disconnect()
+
+    async def change_api(self, api_id: int, api_hash: str) -> None:
+        """Đổi khoá API: sao lưu, đăng xuất phiên cũ trên Telegram (thu hồi luôn), xoá file phiên,
+        lưu khoá mới. Sau đó phải đăng nhập lại bằng số điện thoại + mã Telegram."""
+        api_id, api_hash = config.validate_api(api_id, api_hash)
+        await self.stop_service()
+        if self.catalog:
+            self.catalog.close()
+        self.catalog = self.service = None
+        if self.session:
+            try:
+                await self.session.log_out()
+            except Exception:  # noqa: BLE001
+                log.warning("Không đăng xuất được phiên cũ trên Telegram", exc_info=True)
+            try:
+                await self.session.disconnect()
+            except Exception:  # noqa: BLE001
+                pass
+        self.session = None
+        for p in self.data_dir.glob("tgdrive.session*"):
+            p.unlink(missing_ok=True)
+        config.save_api(api_id, api_hash, self.env_file)
 
     def purge_downloads(self) -> None:
         now = time.time()
@@ -240,6 +264,10 @@ class Runtime:
 class ConfigIn(BaseModel):
     api_id: int
     api_hash: str
+
+
+class ConfigChangeIn(ConfigIn):
+    confirm: bool = False  # phải là true: đổi khoá sẽ đăng xuất Telegram
 
 
 class PhoneIn(BaseModel):
@@ -454,14 +482,38 @@ def create_app(data_dir: Path | None = None, env_file: Path | None = None,
         stage = session.login_stage() if session else "phone"
         return {"configured": session is not None, "authorized": authorized, "stage": stage}
 
+    @app.get("/api/config")
+    async def get_config():
+        """Không bao giờ trả api_hash: chỉ 4 ký tự cuối để nhận ra đang dùng khoá nào."""
+        api = config.load_api(rt.env_file)
+        return {"source": config.api_source(rt.env_file),
+                "api_id": api[0] if api else None,
+                "api_hash_hint": ("…" + api[1][-4:]) if api else None}
+
     @app.post("/api/config")
     async def set_config(body: ConfigIn):
-        if not body.api_hash.strip():
-            raise ValueError("api_hash không được để trống")
+        """Chỉ dùng cho lần thiết lập đầu. Đã đăng nhập thì phải đổi qua /api/config/change."""
+        session = rt.get_session()
+        if session is not None and await session.is_authorized():
+            raise HTTPException(409, "Đã đăng nhập. Đổi khoá API trong mục ⚙ Cài đặt.")
+        if config.api_source(rt.env_file) == "env":
+            raise HTTPException(409, "Khoá API đang lấy từ biến môi trường hệ thống; hãy đổi ở đó.")
         config.save_api(body.api_id, body.api_hash, rt.env_file)
         if rt.session:
             await rt.session.disconnect()
         rt.session = None
+        return {"ok": True}
+
+    @app.post("/api/config/change")
+    async def change_config(body: ConfigChangeIn):
+        if not body.confirm:
+            raise ValueError("Cần xác nhận: đổi khoá API sẽ đăng xuất Telegram trên app này")
+        if config.api_source(rt.env_file) == "env":
+            raise HTTPException(409, "Khoá API đang lấy từ biến môi trường hệ thống; hãy đổi ở đó.")
+        if rt.jobs.busy():
+            raise HTTPException(409, "Đang có file tải lên / tải về. Chờ xong rồi đổi khoá.")
+        config.validate_api(body.api_id, body.api_hash)
+        await rt.change_api(body.api_id, body.api_hash)
         return {"ok": True}
 
     def _session():
