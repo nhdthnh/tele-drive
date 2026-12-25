@@ -49,15 +49,22 @@ def validate_api(api_id: int, api_hash: str) -> tuple[int, str]:
     return int(api_id), api_hash
 
 
-def save_api(api_id: int, api_hash: str, env_file: Path = ENV_FILE) -> None:
-    api_id, api_hash = validate_api(api_id, api_hash)
-    env = _read_env(env_file)
-    env["TG_API_ID"] = str(api_id)
-    env["TG_API_HASH"] = api_hash
+def read_env(env_file: Path = ENV_FILE) -> dict[str, str]:
+    return _read_env(env_file)
+
+
+def save_env(updates: dict[str, str], env_file: Path = ENV_FILE) -> None:
+    """Ghi thêm / sửa các khoá trong .env, giữ nguyên các khoá khác."""
+    env = {**_read_env(env_file), **updates}
     tmp = env_file.with_name(env_file.name + ".tmp")
     tmp.write_text("".join(f"{k}={v}\n" for k, v in env.items()), encoding="utf-8")
     _private(tmp)
     os.replace(tmp, env_file)  # ghi nguyên khối: không bao giờ để lại file .env dở dang
+
+
+def save_api(api_id: int, api_hash: str, env_file: Path = ENV_FILE) -> None:
+    api_id, api_hash = validate_api(api_id, api_hash)
+    save_env({"TG_API_ID": str(api_id), "TG_API_HASH": api_hash}, env_file)
 
 
 def _private(path: Path) -> None:

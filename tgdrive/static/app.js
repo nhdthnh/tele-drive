@@ -279,7 +279,7 @@ async function settingsDialog() {
   const info = el("div", { class: "settings-sec" }, el("h4", {}, "Khoá API Telegram"));
   if (remoteMsg || cfg.source === "env") {
     info.append(el("p", { class: "muted" }, remoteMsg
-      ? "App đang chạy trên máy chủ: khoá API và phiên Telegram chỉ đổi được ở phần biến môi trường của máy chủ (Render → Environment: TG_API_ID, TG_API_HASH, TG_SESSION). Trang web không đọc hay sửa được chúng."
+      ? "App đang chạy ở chế độ có mật khẩu, nên trang web không đọc hay sửa được khoá API. Trên Render: đổi ở Environment (TG_API_ID, TG_API_HASH, TG_SESSION). Trên máy nhà (serve-lan): tắt nó, chạy python -m tgdrive rồi đổi trong ⚙ ngay trên máy đó."
       : `Đang dùng api_id ${cfg.api_id}, api_hash ${cfg.api_hash_hint}, lấy từ biến môi trường hệ thống. Đổi ở đó rồi khởi động lại app.`));
     return dialog({ title: "⚙ Cài đặt", okText: "Đóng", body: [info] });
   }

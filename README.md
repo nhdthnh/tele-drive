@@ -14,7 +14,8 @@ tự viết bằng Python (FastAPI + Telethon).
 - Tuỳ chọn **mã hoá từng file bằng mật khẩu** (AES-256-GCM, khoá sinh bằng scrypt).
 - File nằm trong một **kênh Telegram riêng tư** `TGDrive Storage` (tự tạo). Danh mục cũng được sao lưu lên kênh,
   nên sang máy mới chỉ cần đăng nhập là có lại toàn bộ.
-- Chạy trên máy của bạn, hoặc đưa lên [Render](https://render.com) miễn phí để dùng ở mọi nơi.
+- Chạy trên máy của bạn. Muốn dùng từ điện thoại / nơi khác: **chạy tại nhà qua Tailscale** (miễn phí, không giới hạn
+  băng thông), hoặc đưa lên Render.
 
 ---
 
@@ -85,6 +86,16 @@ Chế độ giả: dữ liệu chỉ nằm trong bộ nhớ, mã đăng nhập l
 ```powershell
 $env:TGDRIVE_FAKE = "1"; .venv\Scripts\python -m tgdrive
 ```
+
+Muốn thử bằng **IP** (từ điện thoại, máy khác trong mạng hoặc qua Tailscale), chạy chế độ giả với `serve-lan`:
+
+```powershell
+$env:TGDRIVE_FAKE = "1"; .venv\Scripts\python -m tgdrive serve-lan
+```
+
+Cửa sổ in ra các địa chỉ (`http://192.168.…:8765`, `http://100.…:8765`). Đăng nhập bằng mật khẩu thử `tgdrive-test`,
+còn mã 6 số được in ngay trong cửa sổ lệnh (dòng `[Saved Messages giả]`). Không đụng tới `.env` hay dữ liệu thật.
+Tắt bằng `Ctrl+C`, rồi `Remove-Item Env:TGDRIVE_FAKE` để quay lại chạy thật.
 
 ---
 
@@ -161,7 +172,55 @@ Các file này không được kiểm tra SHA-256, không mã hoá; xoá tin nh�
 
 ---
 
-## Đưa lên mạng bằng Render (miễn phí)
+## Dùng từ điện thoại / nơi khác: chạy tại nhà qua Tailscale (khuyên dùng, miễn phí)
+
+App vẫn chạy trên máy tính ở nhà; [Tailscale](https://tailscale.com) (miễn phí cho cá nhân) nối máy đó với điện thoại,
+laptop của bạn thành một mạng riêng được mã hoá, dùng được ở bất kỳ đâu có Internet.
+Không ai tính tiền băng thông vì dữ liệu chỉ đi giữa máy bạn, Telegram và thiết bị của bạn; file lớn bao nhiêu cũng được.
+App không lộ ra Internet công khai.
+
+1. **Đăng nhập Telegram trên máy nhà một lần** (nếu chưa): chạy `.venv\Scripts\python -m tgdrive`,
+   đăng nhập xong thì tắt cửa sổ (Ctrl+C).
+2. **Cài Tailscale** trên máy nhà và trên điện thoại / laptop ([tải ở đây](https://tailscale.com/download)),
+   đăng nhập **cùng một tài khoản** trên mọi thiết bị.
+3. **Chạy ở chế độ mở cho thiết bị khác:**
+
+   ```powershell
+   .venv\Scripts\python -m tgdrive serve-lan
+   ```
+
+   Lần đầu app hỏi một **mật khẩu web** (ít nhất 10 ký tự), lưu vào `.env` cùng một khoá ký tự sinh.
+   Windows có thể hỏi cho phép Python qua tường lửa: chọn **Allow**.
+   Cửa sổ in ra các địa chỉ, ví dụ:
+
+   ```
+     http://100.75.10.20:8765  (Tailscale)
+     http://192.168.1.22:8765
+   ```
+
+4. Trên điện thoại (đã bật Tailscale) mở địa chỉ **Tailscale** (`100.…`). Ở cùng mạng Wi-Fi nhà thì dùng được cả địa chỉ `192.168.…`.
+   Đăng nhập bằng **mật khẩu web + mã 6 số gửi vào Tin nhắn đã lưu** trong Telegram, giống bản Render.
+   Nếu bật MagicDNS của Tailscale, có thể dùng tên máy dạng `http://ten-may.tail-xxxx.ts.net:8765`.
+
+**Tự chạy khi bật máy:** chạy `start-lan.bat` một lần bằng tay (để đặt mật khẩu), rồi nhấn `Win + R`, gõ `shell:startup`,
+Enter, và đặt **lối tắt** (shortcut) của `start-lan.bat` vào thư mục vừa mở. Nhớ chỉnh Windows để máy **không tự ngủ**
+khi cắm điện (Cài đặt → Hệ thống → Nguồn), nếu không thì máy ngủ là mất kết nối.
+
+Chế độ này an toàn hơn chạy thường ở chỗ:
+- **Luôn bắt đăng nhập** (mật khẩu + mã gửi vào Telegram của bạn), cho cả thiết bị trong nhà.
+- Chỉ nhận truy cập bằng địa chỉ của chính máy này và tên Tailscale `*.ts.net`; tên miền lạ bị từ chối.
+- Sai mật khẩu 5 lần từ một địa chỉ là khoá 15 phút; app dùng IP thật của kết nối nên không giả IP để đoán tiếp được.
+- Khoá API không xem / sửa được qua web (đổi bằng ⚙ khi chạy `python -m tgdrive` thường trên chính máy đó).
+- Link chia sẻ công khai chỉ mở được với thiết bị trong mạng Tailscale / LAN của bạn.
+
+> Đừng tự mở cổng 8765 trên router (port forwarding) để đưa app ra Internet: dùng Tailscale.
+> Muốn đổi mật khẩu web: sửa `TGDRIVE_PASSWORD` trong `.env` rồi chạy lại (mọi thiết bị bị đăng xuất).
+
+## Đưa lên mạng bằng Render
+
+> **Lưu ý băng thông:** gói Hobby của Render chỉ có **5 GB băng thông ra mỗi tháng**. Mỗi file tải lên cũng tốn
+> băng thông (máy chủ phải đẩy file sang Telegram), nên chép vài file lớn là bị khoá tới tháng sau hoặc phải trả theo GB.
+> Với nhu cầu chép file lớn, hãy dùng cách chạy tại nhà qua Tailscale ở trên.
 
 Để dùng từ điện thoại / máy khác mà không cần bật máy. Trang web có đăng nhập riêng:
 **mật khẩu của app + mã 6 số gửi vào Tin nhắn đã lưu (Saved Messages)** của bạn.
@@ -238,8 +297,8 @@ Lý do: ổ đĩa Render bị xoá khi ngủ, và để trang web công khai s�
 - `.env` và `data/` đã nằm trong `.gitignore`. Đừng xoá hai dòng đó.
 - Bật **mật khẩu 2 lớp** (Cài đặt → Quyền riêng tư → Xác minh 2 bước) cho Telegram: lộ mã đăng nhập vẫn chưa vào được.
 - Thỉnh thoảng xem Telegram → **Cài đặt → Thiết bị** và chấm dứt phiên bạn không nhận ra.
-- Bản chạy trên máy chỉ nghe ở `127.0.0.1`, máy khác trong mạng không vào được. Chạy công khai (`0.0.0.0`) mà
-  thiếu mật khẩu thì app từ chối khởi động.
+- `python -m tgdrive` chỉ nghe ở `127.0.0.1`, máy khác không vào được. Muốn mở cho thiết bị khác thì dùng
+  `serve-lan` (luôn có mật khẩu). Chạy công khai (`0.0.0.0`) mà thiếu mật khẩu thì app từ chối khởi động.
 
 ---
 
@@ -300,6 +359,7 @@ Cấu trúc:
 | `tgdrive/catalog.py` | Danh mục SQLite (thư mục, file, chia sẻ, thống kê dung lượng) |
 | `tgdrive/service.py` | Tải lên / tải về, cắt nhỏ, mã hoá, sao lưu danh mục |
 | `tgdrive/telegram.py` | Kết nối Telegram (Telethon) |
+| `tgdrive/lan.py` | Chế độ `serve-lan` (chạy tại nhà, mở qua Tailscale / LAN) |
 | `tgdrive/fake_backend.py` | Telegram giả cho test và `TGDRIVE_FAKE=1` |
 | `tgdrive/static/` | Giao diện web (HTML/CSS/JS thuần, không cần build) |
 | `tests/` | Bộ test pytest |
